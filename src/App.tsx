@@ -131,27 +131,6 @@ export default function App() {
             </button>
           ))}
         </div>
-        {menu && (
-          <div className="card menu">
-            <p className="label">Показывать</p>
-            <div className="kinds">{KINDS.map(k => (
-              <button key={k} className="chip" aria-pressed={kindF.includes(k)} onClick={() => setKindF(f => toggle(f, k))}>{k}</button>
-            ))}</div>
-            {cloud && (session
-              ? <p className="who">{canEdit ? 'Вы вошли как' : 'Только просмотр:'} {session.user.email} <button className="link" onClick={() => signOut()}>Выйти</button></p>
-              : <form className="login" onSubmit={async e => { e.preventDefault(); try { await signIn(email); say('Ссылка для входа отправлена на почту') } catch (er) { say('Не вышло: ' + ((er as Error).message ?? er)) } }}>
-                  <p className="label">Вход для редактирования</p>
-                  <input type="email" required placeholder="Почта" value={email} onChange={e => setEmail(e.target.value)} autoComplete="email" />
-                  <button type="submit">Прислать ссылку</button>
-                </form>)}
-            {!cloud && <>
-              <p className="label">Отметки хранятся в этом браузере</p>
-              <div className="row2"><button onClick={exportJson}>Экспорт</button><button onClick={() => fileRef.current?.click()}>Импорт</button></div>
-              <input ref={fileRef} type="file" accept=".json,application/json" hidden onChange={e => { const f = e.target.files?.[0]; if (f) importJson(f); e.target.value = '' }} />
-            </>}
-            <p className="foot">Объектов: {all.length}{meta && ` · данные OSM от ${meta}`}</p>
-          </div>
-        )}
       </div>
 
       {view === 'list' && (
@@ -187,6 +166,31 @@ export default function App() {
       </nav>
       {adding && <div className="hint">Нажмите на карте, где находится объект</div>}
       {toast && <div className="toast" role="status">{toast}</div>}
+      {menu && (
+        <div className="sheet-wrap modal" onClick={e => e.target === e.currentTarget && setMenu(false)}>
+          <div className="sheet card menu">
+            <div className="grip" />
+            <div className="head"><h2>Настройки</h2><button type="button" className="icon" aria-label="Закрыть" onClick={() => setMenu(false)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg></button></div>
+            <p className="label">Показывать на карте</p>
+            <div className="kinds">{KINDS.map(k => (
+              <button key={k} className="chip" aria-pressed={kindF.includes(k)} onClick={() => setKindF(f => toggle(f, k))}>{k}</button>
+            ))}</div>
+            {cloud && (session
+              ? <p className="who">{canEdit ? 'Вы вошли как' : 'Только просмотр:'} {session.user.email} <button className="link" onClick={() => signOut()}>Выйти</button></p>
+              : <form className="login" onSubmit={async e => { e.preventDefault(); try { await signIn(email); say('Ссылка для входа отправлена на почту') } catch (er) { say('Не вышло: ' + ((er as Error).message ?? er)) } }}>
+                  <p className="label">Вход для редактирования</p>
+                  <input type="email" required placeholder="Почта" value={email} onChange={e => setEmail(e.target.value)} autoComplete="email" />
+                  <button type="submit">Прислать ссылку</button>
+                </form>)}
+            {!cloud && <>
+              <p className="label">Отметки хранятся в этом браузере</p>
+              <div className="row2"><button onClick={exportJson}>Экспорт</button><button onClick={() => fileRef.current?.click()}>Импорт</button></div>
+              <input ref={fileRef} type="file" accept=".json,application/json" hidden onChange={e => { const f = e.target.files?.[0]; if (f) importJson(f); e.target.value = '' }} />
+            </>}
+            <p className="foot">Объектов: {all.length}{meta && ` · данные OSM от ${meta}`}</p>
+          </div>
+        </div>
+      )}
 
       {d && (
         <div className={'sheet-wrap' + (view === 'list' ? ' modal' : '')} onClick={e => e.target === e.currentTarget && setDraft(null)}>

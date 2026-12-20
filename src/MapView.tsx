@@ -50,8 +50,8 @@ export function MapView({ places, statusOf, selected, adding, onSelect, onAdd, f
     const m = new maplibregl.Map({
       container: box.current!,
       bounds: [w, s, e, n],
-      fitBoundsOptions: { padding: 20 },
-      maxBounds: [w - 0.08, s - 0.04, e + 0.08, n + 0.04],
+      fitBoundsOptions: { padding: { top: 100, bottom: 80, left: 16, right: 16 } },
+      maxBounds: [w - 0.35, s - 0.3, e + 0.35, n + 0.3],
       minZoom: 8, maxZoom: 19,
       attributionControl: { compact: true, customAttribution: '© участники OpenStreetMap' },
       dragRotate: false, pitchWithRotate: false,
@@ -98,7 +98,10 @@ export function MapView({ places, statusOf, selected, adding, onSelect, onAdd, f
     })
     map.current = m
     const load = (src: string, file: string) => fetch(DATA + file).then(r => (r.ok ? r.json() : empty)).then(d => (m.getSource(src) as GeoJSONSource | undefined)?.setData(d)).catch(() => {})
-    m.on('load', () => { load('base', 'base.json'); load('buildings', 'buildings.json') })
+    m.on('load', () => {
+      m.fitBounds([w, s, e, n], { padding: { top: 100, bottom: 80, left: 12, right: 12 }, animate: false })
+      load('base', 'base.json'); load('buildings', 'buildings.json')
+    })
     m.on('click', (ev: MapMouseEvent) => {
       const hit = m.queryRenderedFeatures(ev.point, { layers: ['place'] })[0]
       if (hit) { cb.current.onSelect(String(hit.properties.id)); return }
