@@ -27,6 +27,4 @@ npm run dev
 1. Создать проект на supabase.com, в SQL Editor выполнить `docs/supabase.sql` (вписать свою почту).
 2. Authentication → URL Configuration: Site URL `https://huksleva.github.io/sbr88-map/`.
 3. Войти один раз через меню сайта, затем Authentication → Sign In / Providers: выключить «Allow new users to sign up».
-4. В GitHub: Settings → Secrets and variables → Actions → Variables: `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `OWNER_EMAIL`. Перезапустить деплой.
-
-Для локального запуска те же значения кладутся в `.env.local` как `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, `VITE_OWNER_EMAIL`.
+4. URL проекта, публичный anon-ключ и почта владельца лежат в `.env.production`. Ключ service_role в репозиторий не кладётся.
