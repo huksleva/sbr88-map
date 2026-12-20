@@ -92,7 +92,7 @@ out center tags;`)) {
 save('places.json', places)
 
 // 2. Подложка: вода, зелень, дороги
-const ROADS = 'motorway|trunk|primary|secondary|tertiary|unclassified|residential|living_street|service|pedestrian'
+const ROADS = 'motorway|trunk|primary|secondary|tertiary|unclassified|residential|living_street|pedestrian'
 const base = []
 for (const el of await overpass(`[out:json][timeout:240][bbox:${BBOX}];
 (
