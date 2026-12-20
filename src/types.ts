@@ -1,5 +1,5 @@
 export type Status = 0 | 1 | 2 | 3
-export type Kind = 'ЖК' | 'УК' | 'ПВЗ' | 'Спорт' | 'Другое'
+export type Kind = 'Дом' | 'ЖК' | 'УК' | 'ПВЗ' | 'Спорт' | 'Другое'
 
 /** Объект на карте: из OpenStreetMap или добавленный вручную */
 export interface Place {
@@ -28,4 +28,4 @@ export const STATUSES: { name: string; color: string }[] = [
   { name: 'Расклеено', color: '#1f9d55' },
 ]
 
-export const KINDS: Kind[] = ['ЖК', 'УК', 'ПВЗ', 'Спорт', 'Другое']
+export const KINDS: Kind[] = ['Дом', 'ЖК', 'УК', 'ПВЗ', 'Спорт', 'Другое']

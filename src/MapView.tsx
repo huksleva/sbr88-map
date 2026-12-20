@@ -62,7 +62,8 @@ export function MapView({ places, statusOf, selected, adding, onSelect, onAdd, f
           areas: { type: 'geojson', data: AREAS_GJ },
           base: { type: 'geojson', data: empty },
           buildings: { type: 'geojson', data: empty },
-          places: { type: 'geojson', data: empty, promoteId: 'id' },
+          places: { type: 'geojson', data: empty, promoteId: 'id', cluster: true, clusterMaxZoom: 14, clusterRadius: 44,
+            clusterProperties: { done: ['+', ['case', ['==', ['get', 's'], 3], 1, 0]], work: ['+', ['case', ['in', ['get', 's'], ['literal', [1, 2]]], 1, 0]] } },
           zk: { type: 'geojson', data: empty, promoteId: 'id' },
         },
         layers: [
@@ -86,17 +87,27 @@ export function MapView({ places, statusOf, selected, adding, onSelect, onAdd, f
           { id: 'area-label', type: 'symbol', source: 'areas', maxzoom: 13.5,
             layout: { 'text-field': ['get', 'n'], 'text-font': ['Noto Sans Regular'], 'text-size': 13, 'text-max-width': 8 },
             paint: { 'text-color': '#9AA1AD', 'text-halo-color': C.land, 'text-halo-width': 2 } },
-          { id: 'place-halo', type: 'circle', source: 'places', filter: ['==', ['get', 'sel'], 1],
-            paint: { 'circle-radius': 16, 'circle-color': C.accent, 'circle-opacity': 0.18 } },
-          { id: 'place', type: 'circle', source: 'places',
+          { id: 'cluster', type: 'circle', source: 'places', filter: ['has', 'point_count'],
             paint: {
-              'circle-radius': ['interpolate', ['linear'], ['zoom'], 10, ['match', ['get', 'kind'], 'ЖК', 5, 3.5], 16, ['match', ['get', 'kind'], 'ЖК', 10, 7.5]],
+              'circle-color': ['case', ['>', ['get', 'done'], 0], '#E3F3E8', ['>', ['get', 'work'], 0], '#FFF4D1', '#FFFFFF'],
+              'circle-stroke-color': ['case', ['>', ['get', 'done'], 0], STATUSES[3].color, ['>', ['get', 'work'], 0], STATUSES[1].color, '#AEB4BF'],
+              'circle-stroke-width': 2,
+              'circle-radius': ['step', ['get', 'point_count'], 14, 20, 18, 100, 23, 400, 28],
+            } },
+          { id: 'cluster-count', type: 'symbol', source: 'places', filter: ['has', 'point_count'],
+            layout: { 'text-field': ['get', 'point_count_abbreviated'], 'text-font': ['Noto Sans Regular'], 'text-size': 12, 'text-allow-overlap': true },
+            paint: { 'text-color': '#111827' } },
+          { id: 'place-halo', type: 'circle', source: 'places', filter: ['all', ['!', ['has', 'point_count']], ['==', ['get', 'sel'], 1]],
+            paint: { 'circle-radius': 16, 'circle-color': C.accent, 'circle-opacity': 0.18 } },
+          { id: 'place', type: 'circle', source: 'places', filter: ['!', ['has', 'point_count']],
+            paint: {
+              'circle-radius': ['interpolate', ['linear'], ['zoom'], 12, ['match', ['get', 'kind'], 'Дом', 4, 5], 17, ['match', ['get', 'kind'], 'Дом', 8, 10]],
               'circle-color': ['match', ['get', 's'], 1, STATUSES[1].color, 2, STATUSES[2].color, 3, STATUSES[3].color, STATUSES[0].color],
               'circle-stroke-color': ['case', ['==', ['get', 'sel'], 1], C.accent, '#FFFFFF'],
               'circle-stroke-width': ['case', ['==', ['get', 'sel'], 1], 3, 2],
             } },
-          { id: 'place-label', type: 'symbol', source: 'places', minzoom: 13,
-            layout: { 'text-field': ['get', 'name'], 'text-font': ['Noto Sans Regular'], 'text-size': 12, 'text-offset': [0, 1.3], 'text-anchor': 'top', 'text-max-width': 10 },
+          { id: 'place-label', type: 'symbol', source: 'places', minzoom: 15.5, filter: ['!', ['has', 'point_count']],
+            layout: { 'text-field': ['get', 'name'], 'text-font': ['Noto Sans Regular'], 'text-size': 11, 'text-offset': [0, 1.1], 'text-anchor': 'top', 'text-max-width': 9, 'text-optional': true },
             paint: { 'text-color': '#111827', 'text-halo-color': '#fff', 'text-halo-width': 1.5 } },
         ],
       },
@@ -109,13 +120,18 @@ export function MapView({ places, statusOf, selected, adding, onSelect, onAdd, f
       load('base', 'base.json'); load('buildings', 'buildings.json')
     })
     m.on('click', (ev: MapMouseEvent) => {
+      const cl = m.queryRenderedFeatures(ev.point, { layers: ['cluster'] })[0]
+      if (cl) {
+        const src = m.getSource('places') as GeoJSONSource
+        src.getClusterExpansionZoom(cl.properties.cluster_id as number).then(z => m.easeTo({ center: (cl.geometry as GeoJSON.Point).coordinates as [number, number], zoom: z + 0.3 }))
+        return
+      }
       const hit = m.queryRenderedFeatures(ev.point, { layers: ['place'] })[0] ?? m.queryRenderedFeatures(ev.point, { layers: ['zk-fill'] })[0]
       if (hit && !cb.current.adding) { cb.current.onSelect(String(hit.properties.id)); return }
       if (cb.current.adding) cb.current.onAdd(ev.lngLat.lat, ev.lngLat.lng)
       else cb.current.onSelect(null)
     })
-    m.on('mouseenter', 'place', () => (m.getCanvas().style.cursor = 'pointer'))
-    m.on('mouseleave', 'place', () => (m.getCanvas().style.cursor = ''))
+    for (const l of ['place', 'cluster']) { m.on('mouseenter', l, () => (m.getCanvas().style.cursor = 'pointer')); m.on('mouseleave', l, () => (m.getCanvas().style.cursor = '')) }
     return () => { m.remove(); map.current = null }
   }, [])
 

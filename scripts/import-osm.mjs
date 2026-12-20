@@ -89,6 +89,28 @@ out center tags;`)) {
     addr: [t['addr:street'], t['addr:housenumber']].filter(Boolean).join(', '),
   })
 }
+// 1а. Жилые дома: каждый многоквартирный дом района с адресом
+const short = st => st.replace(/^улица /, 'ул. ').replace(/ улица$/, ' ул.').replace(/^проспект /, 'пр. ').replace(/ проспект$/, ' пр.')
+  .replace(/^переулок /, 'пер. ').replace(/ переулок$/, ' пер.').replace(/ шоссе$/, ' ш.').replace(/ бульвар$/, ' б-р').replace(/ набережная$/, ' наб.')
+let houses = 0
+for (const el of await overpass(`[out:json][timeout:240][bbox:${BBOX}];
+(
+  way["building"~"^(apartments|residential|dormitory)$"];
+  way["building"="yes"]["addr:housenumber"]["building:levels"~"^([4-9]|[1-9][0-9])$"];
+);
+out center tags;`)) {
+  const p = el.center
+  if (!p) continue
+  const area = areaOf(p.lon, p.lat)
+  if (!area) continue
+  const t = el.tags ?? {}
+  const street = t['addr:street'] ? short(t['addr:street']) : t['addr:place'] ?? ''
+  const num = t['addr:housenumber'] ?? ''
+  const addr = [street, num].filter(Boolean).join(', ')
+  places.push({ id: el.type[0] + el.id, kind: 'Дом', area, lat: rd(p.lat), lon: rd(p.lon), name: addr || 'Жилой дом', addr: t['building:levels'] ? `${t['building:levels']} эт.` : '' })
+  houses++
+}
+console.log(`жилых домов: ${houses}`)
 save('places.json', places)
 
 // 1б. Контуры ЖК: территории с названиями, чтобы их было видно на карте целиком

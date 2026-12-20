@@ -61,6 +61,7 @@ svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; 
 .item b { display: block; font-weight: 500; }
 .item small { display: block; color: var(--muted); font-size: 13px; font-weight: 400; }
 .item .note { color: var(--text); margin-top: 2px; }
+.tip { font-size: 13px; color: var(--muted); margin: 4px 4px 8px; }
 .empty { text-align: center; color: var(--muted); padding: 40px 0; }
 
 /* Карточка объекта: шторка снизу */

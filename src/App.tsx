@@ -50,12 +50,14 @@ export default function App() {
     return all.filter(p => kindF.includes(p.kind) && (!statusF.length || statusF.includes(statusOf(p))) &&
       (!t || [p.name, p.addr, p.area, st.marks[p.id]?.note, st.marks[p.id]?.contact].join(' ').toLowerCase().includes(t)))
   }, [all, kindF, statusF, q, st.marks, statusOf])
+  const listAll = q.trim() !== '' || statusF.length > 0
+  const listed = useMemo(() => (listAll ? shown : shown.filter(p => p.kind !== 'Дом' || st.marks[p.id])), [listAll, shown, st.marks])
   const byArea = useMemo(() => {
     const g: Record<string, Place[]> = {}
-    for (const p of shown) (g[p.area] ??= []).push(p)
-    for (const k in g) g[k].sort((a, b) => statusOf(b) - statusOf(a) || a.name.localeCompare(b.name, 'ru'))
+    for (const p of listed.slice(0, 600)) (g[p.area] ??= []).push(p)
+    for (const k in g) g[k].sort((a, b) => statusOf(b) - statusOf(a) || a.name.localeCompare(b.name, 'ru', { numeric: true }))
     return Object.entries(g).sort(([a], [b]) => a.localeCompare(b, 'ru'))
-  }, [shown, statusOf])
+  }, [listed, statusOf])
   const counts = useMemo(() => STATUSES.map((_, i) => all.filter(p => statusOf(p) === i).length), [all, statusOf])
 
   function open(id: string | null) {
@@ -119,7 +121,7 @@ export default function App() {
       <div className="top">
         <div className="card search">
           <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></svg>
-          <input type="search" placeholder="ЖК, УК, адрес, заметка" value={q} onChange={e => setQ(e.target.value)} aria-label="Поиск" />
+          <input type="search" placeholder="Улица, дом, ЖК, заметка" value={q} onChange={e => setQ(e.target.value)} aria-label="Поиск" />
           <button className="icon" aria-label="Меню" aria-expanded={menu} onClick={() => setMenu(!menu)}>
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" /></svg>
           </button>
@@ -136,7 +138,9 @@ export default function App() {
       {view === 'list' && (
         <section className="list">
           <div className="list-in">
-            {!shown.length && <p className="empty">{all.length ? 'Ничего не найдено' : 'Объекты ещё не загружены'}</p>}
+            {!listAll && <p className="tip">Здесь ЖК, УК, ПВЗ и дома с отметками. Чтобы найти любой дом, введите улицу в поиске.</p>}
+            {listed.length > 600 && <p className="tip">Показаны первые 600 из {listed.length}. Уточните поиск.</p>}
+            {!listed.length && <p className="empty">{all.length ? 'Ничего не найдено' : 'Объекты ещё не загружены'}</p>}
             {byArea.map(([area, ps]) => (
               <div key={area}>
                 <h2>{area}<span>{ps.length}</span></h2>
@@ -147,7 +151,7 @@ export default function App() {
                       <i style={{ background: STATUSES[statusOf(p)].color }} />
                       <span>
                         <b>{p.name}</b>
-                        <small>{p.kind}{p.addr && ' · ' + p.addr}{m?.at ? ' · ' + fmt(m.at) : ''}</small>
+                        <small>{p.kind === 'Дом' ? 'Жилой дом' : p.kind}{p.addr && ' · ' + p.addr}{m?.at ? ' · ' + fmt(m.at) : ''}</small>
                         {m?.note && <small className="note">{m.note}</small>}
                       </span>
                     </button>
