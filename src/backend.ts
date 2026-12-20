@@ -18,15 +18,20 @@ const LK = { marks: 'sbr88-marks', custom: 'sbr88-custom' }
 const readLocal = <T,>(k: string, d: T): T => { try { const s = localStorage.getItem(k); return s ? JSON.parse(s) : d } catch { return d } }
 const writeLocal = (k: string, v: unknown) => { try { localStorage.setItem(k, JSON.stringify(v)) } catch { /* нет места */ } }
 
-/** Все отметки: из Supabase, если он подключён, иначе из этого браузера */
+/** Все отметки: из Supabase, если он подключён, иначе из этого браузера.
+ *  Контакты и заметки лежат в marks_private: их отдаёт только владельцу. */
 export async function loadState(): Promise<State> {
   if (!sb) return { marks: readLocal(LK.marks, {}), custom: readLocal(LK.custom, []) }
-  const { data, error } = await sb.from('marks').select('*')
+  const { data, error } = await sb.from('marks').select('id, s, place, at')
   if (error) throw error
   const st: State = { marks: {}, custom: [] }
   for (const r of data as Row[]) {
-    st.marks[r.id] = { s: r.s as Mark['s'], note: r.note ?? '', contact: r.contact ?? '', at: Date.parse(r.at) }
+    st.marks[r.id] = { s: r.s as Mark['s'], at: Date.parse(r.at) }
     if (r.place) st.custom.push(r.place)
+  }
+  const priv = await sb.from('marks_private').select('id, note, contact')
+  if (!priv.error) for (const r of priv.data as Pick<Row, 'id' | 'note' | 'contact'>[]) {
+    if (st.marks[r.id]) st.marks[r.id] = { ...st.marks[r.id], note: r.note ?? '', contact: r.contact ?? '' }
   }
   return st
 }
@@ -34,17 +39,18 @@ export async function loadState(): Promise<State> {
 /** Сохраняет отметку (и свою точку, если она своя) */
 export async function saveMark(next: State, id: string, mark: Mark, place?: Place) {
   if (!sb) { writeLocal(LK.marks, next.marks); writeLocal(LK.custom, next.custom); return }
-  const { error } = await sb.from('marks').upsert({
-    id, s: mark.s, note: mark.note || null, contact: mark.contact || null,
-    place: place ?? null, at: new Date(mark.at).toISOString(),
-  })
-  if (error) throw error
+  const pub = await sb.from('marks').upsert({ id, s: mark.s, place: place ?? null, at: new Date(mark.at).toISOString() })
+  if (pub.error) throw pub.error
+  const priv = await sb.from('marks_private').upsert({ id, note: mark.note || null, contact: mark.contact || null })
+  if (priv.error) throw priv.error
 }
 
 export async function removeMark(next: State, id: string) {
   if (!sb) { writeLocal(LK.marks, next.marks); writeLocal(LK.custom, next.custom); return }
-  const { error } = await sb.from('marks').delete().eq('id', id)
-  if (error) throw error
+  const priv = await sb.from('marks_private').delete().eq('id', id)
+  if (priv.error) throw priv.error
+  const pub = await sb.from('marks').delete().eq('id', id)
+  if (pub.error) throw pub.error
 }
 
 export function onSession(cb: (s: Session | null) => void) {

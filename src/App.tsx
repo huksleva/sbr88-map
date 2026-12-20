@@ -37,7 +37,7 @@ export default function App() {
     fetch(base + 'places.json').then(r => (r.ok ? r.json() : [])).then(setOsm).catch(() => {})
     fetch(base + 'meta.json').then(r => r.json()).then(m => setMeta(new Date(m.at).toLocaleDateString('ru-RU'))).catch(() => {})
     reload()
-    const off = onSession(setSession)
+    const off = onSession(s => { setSession(s); reload() })
     const onFocus = () => { if (cloud) reload() }
     addEventListener('focus', onFocus)
     return () => { off(); removeEventListener('focus', onFocus) }
@@ -225,8 +225,8 @@ export default function App() {
                   </button>
                 ))}
               </div>
-              {(canEdit || d.mark.contact) && <label>Контакт<input value={d.mark.contact ?? ''} onChange={e => setMark({ contact: e.target.value })} placeholder="Телефон, имя, ссылка на чат" /></label>}
-              {(canEdit || d.mark.note) && <label>Заметка<textarea value={d.mark.note ?? ''} onChange={e => setMark({ note: e.target.value })} placeholder="Что ответили, сколько плакатов, когда повторить" /></label>}
+              {canEdit && <label>Контакт<input value={d.mark.contact ?? ''} onChange={e => setMark({ contact: e.target.value })} placeholder="Телефон, имя, ссылка на чат" /></label>}
+              {canEdit && <label>Заметка<textarea value={d.mark.note ?? ''} onChange={e => setMark({ note: e.target.value })} placeholder="Что ответили, сколько плакатов, когда повторить" /></label>}
             </fieldset>
             <div className="act">
               {canEdit && <button type="submit" className="primary">Сохранить</button>}
