@@ -1,208 +1,232 @@
-import { useMemo, useRef, useState } from 'react'
-import { MapContainer, TileLayer, Polygon, CircleMarker, Tooltip, useMapEvents, useMap } from 'react-leaflet'
-import type { LatLngExpression } from 'leaflet'
-import { AREAS, BOUNDS, areaOf } from './geo'
-import { loadOsm } from './overpass'
-import { useStored } from './store'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import type { Session } from '@supabase/supabase-js'
+import { MapView } from './MapView'
+import { areaOf } from './geo'
+import { OWNER, cloud, loadState, onSession, removeMark, saveMark, signIn, signOut, type State } from './backend'
 import { KINDS, STATUSES, type Kind, type Mark, type Place, type Status } from './types'
 
-const WORLD: LatLngExpression[] = [[85, -180], [85, 180], [-85, 180], [-85, -180]]
-const RINGS = AREAS.flatMap(a => a.r.map(r => r.map(([x, y]) => [y, x] as [number, number])))
-
-type Draft = { place: Place; mark: Mark }
-
-function Clicker({ on }: { on: (lat: number, lon: number) => void }) {
-  useMapEvents({ click: e => on(e.latlng.lat, e.latlng.lng) })
-  return null
-}
-function FlyTo({ to }: { to: [number, number] | null }) {
-  const map = useMap()
-  if (to) map.flyTo(to, 17, { duration: 0.6 })
-  return null
-}
+type Draft = { place: Place; mark: Mark; isNew: boolean }
+const toggle = <T,>(a: T[], v: T) => (a.includes(v) ? a.filter(x => x !== v) : [...a, v])
+const fmt = (t: number) => new Date(t).toLocaleString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
 
 export default function App() {
-  const [osm, setOsm] = useStored<{ at: number; places: Place[] } | null>('sbr88-osm', null)
-  const [custom, setCustom] = useStored<Place[]>('sbr88-custom', [])
-  const [marks, setMarks] = useStored<Record<string, Mark>>('sbr88-marks', {})
+  const [osm, setOsm] = useState<Place[]>([])
+  const [meta, setMeta] = useState<string>('')
+  const [st, setSt] = useState<State>({ marks: {}, custom: [] })
+  const [session, setSession] = useState<Session | null>(null)
   const [view, setView] = useState<'map' | 'list'>('map')
   const [statusF, setStatusF] = useState<Status[]>([])
-  const [kindF, setKindF] = useState<Kind[]>(['ЖК', 'УК', 'ПВЗ', 'Спорт', 'Другое'])
+  const [kindF, setKindF] = useState<Kind[]>([...KINDS])
   const [q, setQ] = useState('')
   const [adding, setAdding] = useState(false)
   const [draft, setDraft] = useState<Draft | null>(null)
   const [fly, setFly] = useState<[number, number] | null>(null)
-  const [msg, setMsg] = useState('')
+  const [menu, setMenu] = useState(false)
+  const [toast, setToast] = useState('')
+  const [email, setEmail] = useState('')
   const fileRef = useRef<HTMLInputElement>(null)
 
-  const all = useMemo(() => [...(osm?.places ?? []), ...custom], [osm, custom])
-  const st = (p: Place): Status => marks[p.id]?.s ?? 0
+  const email0 = session?.user.email?.toLowerCase()
+  const canEdit = !cloud || (!!email0 && (!OWNER || email0 === OWNER))
+
+  const say = (t: string) => { setToast(t); setTimeout(() => setToast(x => (x === t ? '' : x)), 3500) }
+  const reload = useCallback(() => loadState().then(setSt).catch(e => say('Не удалось загрузить отметки: ' + (e.message ?? e))), [])
+
+  useEffect(() => {
+    const base = import.meta.env.BASE_URL + 'data/'
+    fetch(base + 'places.json').then(r => (r.ok ? r.json() : [])).then(setOsm).catch(() => {})
+    fetch(base + 'meta.json').then(r => r.json()).then(m => setMeta(new Date(m.at).toLocaleDateString('ru-RU'))).catch(() => {})
+    reload()
+    const off = onSession(setSession)
+    const onFocus = () => { if (cloud) reload() }
+    addEventListener('focus', onFocus)
+    return () => { off(); removeEventListener('focus', onFocus) }
+  }, [reload])
+
+  const all = useMemo(() => [...osm, ...st.custom], [osm, st.custom])
+  const statusOf = useCallback((p: Place): Status => st.marks[p.id]?.s ?? 0, [st.marks])
   const shown = useMemo(() => {
     const t = q.trim().toLowerCase()
-    return all.filter(p =>
-      kindF.includes(p.kind) && (!statusF.length || statusF.includes(st(p))) &&
-      (!t || [p.name, p.addr, p.area, marks[p.id]?.note, marks[p.id]?.contact].join(' ').toLowerCase().includes(t)))
-  }, [all, kindF, statusF, q, marks]) // eslint-disable-line react-hooks/exhaustive-deps
-
-  async function refresh() {
-    setMsg('Загружаю данные OpenStreetMap…')
-    try {
-      const places = await loadOsm(u => setMsg('Загружаю: ' + new URL(u).host + '…'))
-      setOsm({ at: Date.now(), places })
-      setMsg(`Загружено объектов: ${places.length}`)
-    } catch (e) { setMsg('Не удалось загрузить данные. Попробуйте позже или с VPN. ' + String(e)) }
-  }
-
-  function open(p: Place) { setDraft({ place: { ...p }, mark: marks[p.id] ?? { s: 0, at: 0 } }) }
-  function addAt(lat: number, lon: number) {
-    if (!adding) return
-    const area = areaOf(lat, lon) ?? 'Вне района'
-    setDraft({ place: { id: 'c' + Date.now().toString(36), name: '', kind: 'ЖК', lat, lon, addr: '', area, custom: true }, mark: { s: 0, at: 0 } })
-    setAdding(false)
-  }
-  function save() {
-    if (!draft) return
-    const { place, mark } = draft
-    if (place.custom) setCustom(c => [...c.filter(x => x.id !== place.id), { ...place, name: place.name.trim() || 'Без названия' }])
-    setMarks(m => ({ ...m, [place.id]: { ...mark, at: Date.now() } }))
-    setDraft(null)
-  }
-  function remove() {
-    if (!draft) return
-    const id = draft.place.id
-    if (draft.place.custom) setCustom(c => c.filter(x => x.id !== id))
-    setMarks(m => { const n = { ...m }; delete n[id]; return n })
-    setDraft(null)
-  }
-  function exportJson() {
-    const blob = new Blob([JSON.stringify({ version: 1, at: Date.now(), marks, custom }, null, 1)], { type: 'application/json' })
-    const a = document.createElement('a')
-    a.href = URL.createObjectURL(blob)
-    a.download = `sbr88-obhod-${new Date().toLocaleDateString('ru-RU').replaceAll('.', '-')}.json`
-    a.click()
-    URL.revokeObjectURL(a.href)
-  }
-  async function importJson(f: File) {
-    try {
-      const j = JSON.parse(await f.text())
-      if (!j.marks) throw new Error('нет отметок')
-      setMarks(m => ({ ...m, ...j.marks }))
-      if (Array.isArray(j.custom)) setCustom(c => [...c.filter(x => !j.custom.some((y: Place) => y.id === x.id)), ...j.custom])
-      setMsg('Импорт выполнен')
-    } catch (e) { setMsg('Не удалось прочитать файл: ' + String(e)) }
-  }
-
-  const count = (s: Status) => all.filter(p => st(p) === s).length
-  const toggle = <T,>(arr: T[], v: T) => (arr.includes(v) ? arr.filter(x => x !== v) : [...arr, v])
+    return all.filter(p => kindF.includes(p.kind) && (!statusF.length || statusF.includes(statusOf(p))) &&
+      (!t || [p.name, p.addr, p.area, st.marks[p.id]?.note, st.marks[p.id]?.contact].join(' ').toLowerCase().includes(t)))
+  }, [all, kindF, statusF, q, st.marks, statusOf])
   const byArea = useMemo(() => {
     const g: Record<string, Place[]> = {}
     for (const p of shown) (g[p.area] ??= []).push(p)
-    for (const k in g) g[k].sort((a, b) => st(a) - st(b) || a.name.localeCompare(b.name, 'ru'))
+    for (const k in g) g[k].sort((a, b) => statusOf(b) - statusOf(a) || a.name.localeCompare(b.name, 'ru'))
     return Object.entries(g).sort(([a], [b]) => a.localeCompare(b, 'ru'))
-  }, [shown, marks]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [shown, statusOf])
+  const counts = useMemo(() => STATUSES.map((_, i) => all.filter(p => statusOf(p) === i).length), [all, statusOf])
+
+  function open(id: string | null) {
+    if (!id) { setDraft(null); return }
+    const place = all.find(p => p.id === id)
+    if (place) setDraft({ place: { ...place }, mark: st.marks[id] ?? { s: 0, at: 0 }, isNew: false })
+  }
+  function addAt(lat: number, lon: number) {
+    setAdding(false)
+    setDraft({ place: { id: 'c' + Date.now().toString(36), name: '', kind: 'ЖК', lat, lon, addr: '', area: areaOf(lat, lon) ?? 'Вне района', custom: true }, mark: { s: 0, at: 0 }, isNew: true })
+  }
+  async function save() {
+    if (!draft) return
+    const place = { ...draft.place, name: draft.place.name.trim() || 'Без названия' }
+    const mark = { ...draft.mark, at: Date.now() }
+    const next: State = {
+      marks: { ...st.marks, [place.id]: mark },
+      custom: place.custom ? [...st.custom.filter(x => x.id !== place.id), place] : st.custom,
+    }
+    const prev = st
+    setSt(next); setDraft(null)
+    try { await saveMark(next, place.id, mark, place.custom ? place : undefined); say('Сохранено') }
+    catch (e) { setSt(prev); say('Не сохранилось: ' + ((e as Error).message ?? e)) }
+  }
+  async function remove() {
+    if (!draft) return
+    const id = draft.place.id
+    const marks = { ...st.marks }; delete marks[id]
+    const next: State = { marks, custom: st.custom.filter(x => x.id !== id) }
+    const prev = st
+    setSt(next); setDraft(null)
+    try { await removeMark(next, id); say(draft.place.custom ? 'Точка удалена' : 'Отметка сброшена') }
+    catch (e) { setSt(prev); say('Не удалилось: ' + ((e as Error).message ?? e)) }
+  }
+  function exportJson() {
+    const a = document.createElement('a')
+    a.href = URL.createObjectURL(new Blob([JSON.stringify({ version: 1, at: Date.now(), ...st }, null, 1)], { type: 'application/json' }))
+    a.download = `sbr88-obhod-${new Date().toISOString().slice(0, 10)}.json`
+    a.click(); URL.revokeObjectURL(a.href)
+  }
+  async function importJson(f: File) {
+    try {
+      const j = JSON.parse(await f.text()) as State
+      if (!j.marks) throw new Error('в файле нет отметок')
+      const next: State = { marks: { ...st.marks, ...j.marks }, custom: [...st.custom.filter(x => !j.custom?.some(y => y.id === x.id)), ...(j.custom ?? [])] }
+      setSt(next)
+      for (const [id, m] of Object.entries(j.marks)) await saveMark(next, id, m, j.custom?.find(c => c.id === id))
+      say('Импорт выполнен')
+    } catch (e) { say('Не удалось прочитать файл: ' + ((e as Error).message ?? e)) }
+  }
+
+  const d = draft
+  const setPlace = (p: Partial<Place>) => d && setDraft({ ...d, place: { ...d.place, ...p } })
+  const setMark = (m: Partial<Mark>) => d && setDraft({ ...d, mark: { ...d.mark, ...m } })
 
   return (
     <div className="app">
-      <header>
-        <h1>Карта обхода: Приморский район</h1>
+      <MapView places={shown} statusOf={statusOf} selected={d?.place.id ?? null} adding={adding}
+        onSelect={open} onAdd={addAt} flyTo={fly} />
+
+      <div className="top">
+        <div className="card search">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></svg>
+          <input type="search" placeholder="ЖК, УК, адрес, заметка" value={q} onChange={e => setQ(e.target.value)} aria-label="Поиск" />
+          <button className="icon" aria-label="Меню" aria-expanded={menu} onClick={() => setMenu(!menu)}>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" /></svg>
+          </button>
+        </div>
         <div className="chips">
           {STATUSES.map((s, i) => (
-            <button key={i} aria-pressed={statusF.includes(i as Status)} onClick={() => setStatusF(f => toggle(f, i as Status))}>
-              <span className="dot" style={{ background: s.color }} />{s.name}: {count(i as Status)}
+            <button key={i} className="chip" aria-pressed={statusF.includes(i as Status)} onClick={() => setStatusF(f => toggle(f, i as Status))}>
+              <i style={{ background: s.color }} />{s.name}<b>{counts[i]}</b>
             </button>
           ))}
         </div>
-      </header>
-
-      <div className="bar">
-        <div className="tabs" role="tablist">
-          <button role="tab" aria-selected={view === 'map'} onClick={() => setView('map')}>Карта</button>
-          <button role="tab" aria-selected={view === 'list'} onClick={() => { setView('list'); setAdding(false) }}>Список</button>
-        </div>
-        <button className={adding ? 'on' : ''} onClick={() => { setAdding(!adding); setView('map') }}>+ Точка</button>
-        <input type="search" placeholder="Поиск" value={q} onChange={e => setQ(e.target.value)} aria-label="Поиск" />
-        <details className="more">
-          <summary>Ещё</summary>
-          <div>
-            <p className="kinds">{KINDS.map(k => (
-              <label key={k}><input type="checkbox" checked={kindF.includes(k)} onChange={() => setKindF(f => toggle(f, k))} /> {k}</label>
-            ))}</p>
-            <button onClick={refresh}>Обновить данные карты</button>
-            <button onClick={exportJson}>Экспорт отметок</button>
-            <button onClick={() => fileRef.current?.click()}>Импорт отметок</button>
-            <input ref={fileRef} type="file" accept="application/json,.json" hidden onChange={e => { const f = e.target.files?.[0]; if (f) importJson(f); e.target.value = '' }} />
-            <small>{osm ? `Данные OSM от ${new Date(osm.at).toLocaleDateString('ru-RU')}, объектов: ${osm.places.length}` : 'Данные OSM ещё не загружены'}</small>
+        {menu && (
+          <div className="card menu">
+            <p className="label">Показывать</p>
+            <div className="kinds">{KINDS.map(k => (
+              <button key={k} className="chip" aria-pressed={kindF.includes(k)} onClick={() => setKindF(f => toggle(f, k))}>{k}</button>
+            ))}</div>
+            {cloud && (session
+              ? <p className="who">{canEdit ? 'Вы вошли как' : 'Только просмотр:'} {session.user.email} <button className="link" onClick={() => signOut()}>Выйти</button></p>
+              : <form className="login" onSubmit={async e => { e.preventDefault(); try { await signIn(email); say('Ссылка для входа отправлена на почту') } catch (er) { say('Не вышло: ' + ((er as Error).message ?? er)) } }}>
+                  <p className="label">Вход для редактирования</p>
+                  <input type="email" required placeholder="Почта" value={email} onChange={e => setEmail(e.target.value)} autoComplete="email" />
+                  <button type="submit">Прислать ссылку</button>
+                </form>)}
+            {!cloud && <>
+              <p className="label">Отметки хранятся в этом браузере</p>
+              <div className="row2"><button onClick={exportJson}>Экспорт</button><button onClick={() => fileRef.current?.click()}>Импорт</button></div>
+              <input ref={fileRef} type="file" accept=".json,application/json" hidden onChange={e => { const f = e.target.files?.[0]; if (f) importJson(f); e.target.value = '' }} />
+            </>}
+            <p className="foot">Объектов: {all.length}{meta && ` · данные OSM от ${meta}`}</p>
           </div>
-        </details>
+        )}
       </div>
-      {(msg || !osm) && <div className="msg">{msg || <>Объектов пока нет. <button className="link" onClick={refresh}>Загрузить ЖК, УК и ПВЗ из OpenStreetMap</button></>}</div>}
 
-      <main>
-        <section className={'map' + (adding ? ' adding' : '')} hidden={view !== 'map'}>
-          <MapContainer bounds={BOUNDS} style={{ height: '100%', width: '100%' }} preferCanvas>
-            <TileLayer attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>' url="https://tile.openstreetmap.org/{z}/{x}/{y}.png" maxZoom={19} />
-            <Polygon positions={[WORLD, ...RINGS] as LatLngExpression[][]} pathOptions={{ stroke: false, fillColor: '#0b2350', fillOpacity: 0.55, interactive: false }} />
-            {AREAS.map(a => <Polygon key={a.n} positions={a.r.map(r => r.map(([x, y]) => [y, x])) as LatLngExpression[][]} pathOptions={{ color: '#0b2350', weight: 1.5, fill: false, interactive: false }} />)}
-            {shown.map(p => (
-              <CircleMarker key={p.id} center={[p.lat, p.lon]} radius={p.kind === 'ЖК' ? 9 : 7}
-                pathOptions={{ color: '#fff', weight: 2, fillColor: STATUSES[st(p)].color, fillOpacity: 1 }}
-                eventHandlers={{ click: e => { e.originalEvent.stopPropagation(); open(p) } }}>
-                <Tooltip>{p.kind} {p.name}</Tooltip>
-              </CircleMarker>
-            ))}
-            <Clicker on={addAt} />
-            <FlyTo to={fly} />
-          </MapContainer>
-          {adding && <div className="hint">Нажмите на карте место, где стоит объект</div>}
-        </section>
-
-        {view === 'list' && (
-          <section className="list">
-            {!shown.length && <p className="empty">Ничего не найдено.</p>}
+      {view === 'list' && (
+        <section className="list">
+          <div className="list-in">
+            {!shown.length && <p className="empty">{all.length ? 'Ничего не найдено' : 'Объекты ещё не загружены'}</p>}
             {byArea.map(([area, ps]) => (
               <div key={area}>
-                <h2>{area} · {ps.length}</h2>
-                {ps.map(p => (
-                  <button key={p.id} className="row" onClick={() => open(p)}>
-                    <span className="dot" style={{ background: STATUSES[st(p)].color }} />
-                    <span>
-                      <b>{p.kind} {p.name}</b>
-                      <small>{STATUSES[st(p)].name}{p.addr && ' · ' + p.addr}{marks[p.id]?.contact && ' · ' + marks[p.id].contact}</small>
-                      {marks[p.id]?.note && <small>{marks[p.id].note}</small>}
-                    </span>
+                <h2>{area}<span>{ps.length}</span></h2>
+                {ps.map(p => {
+                  const m = st.marks[p.id]
+                  return (
+                    <button key={p.id} className="item" onClick={() => open(p.id)}>
+                      <i style={{ background: STATUSES[statusOf(p)].color }} />
+                      <span>
+                        <b>{p.name}</b>
+                        <small>{p.kind}{p.addr && ' · ' + p.addr}{m?.at ? ' · ' + fmt(m.at) : ''}</small>
+                        {m?.note && <small className="note">{m.note}</small>}
+                      </span>
+                    </button>
+                  )
+                })}
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      <nav className="dock card">
+        <button aria-pressed={view === 'map'} onClick={() => setView('map')}>Карта</button>
+        <button aria-pressed={view === 'list'} onClick={() => { setView('list'); setAdding(false) }}>Список</button>
+        {canEdit && <button className={'add' + (adding ? ' on' : '')} onClick={() => { setAdding(!adding); setView('map'); setDraft(null) }}>{adding ? 'Отмена' : '+ Точка'}</button>}
+      </nav>
+      {adding && <div className="hint">Нажмите на карте, где находится объект</div>}
+      {toast && <div className="toast" role="status">{toast}</div>}
+
+      {d && (
+        <div className={'sheet-wrap' + (view === 'list' ? ' modal' : '')} onClick={e => e.target === e.currentTarget && setDraft(null)}>
+          <form className="sheet card" onSubmit={e => { e.preventDefault(); save() }}>
+            <div className="grip" />
+            <div className="head">
+              <div>
+                <p className="kind">{d.place.kind} · {d.place.area}</p>
+                <h2>{d.isNew ? 'Новая точка' : d.place.name}</h2>
+                {(d.place.addr || d.mark.at > 0) && <p className="sub">{d.place.addr}{d.place.addr && d.mark.at ? ' · ' : ''}{d.mark.at ? 'обновлено ' + fmt(d.mark.at) : ''}</p>}
+              </div>
+              <button type="button" className="icon" aria-label="Закрыть" onClick={() => setDraft(null)}>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>
+              </button>
+            </div>
+            <fieldset disabled={!canEdit}>
+              {d.place.custom && <>
+                <label>Название<input value={d.place.name} autoFocus={d.isNew} onChange={e => setPlace({ name: e.target.value })} placeholder="ЖК «…», УК «…», ПВЗ Ozon" /></label>
+                <div className="row2">
+                  <label>Тип<select value={d.place.kind} onChange={e => setPlace({ kind: e.target.value as Kind })}>{KINDS.map(k => <option key={k}>{k}</option>)}</select></label>
+                  <label>Адрес<input value={d.place.addr} onChange={e => setPlace({ addr: e.target.value })} /></label>
+                </div>
+              </>}
+              <div className="status">
+                {STATUSES.map((s, i) => (
+                  <button type="button" key={i} aria-pressed={d.mark.s === i} onClick={() => setMark({ s: i as Status })} style={{ ['--c' as string]: s.color }}>
+                    <i />{s.name}
                   </button>
                 ))}
               </div>
-            ))}
-          </section>
-        )}
-      </main>
-
-      {draft && (
-        <div className="dlg" onClick={e => e.target === e.currentTarget && setDraft(null)}>
-          <form className="sheet" onSubmit={e => { e.preventDefault(); save() }}>
-            <h2>{draft.place.custom && !draft.place.name ? 'Новая точка' : `${draft.place.kind} ${draft.place.name}`}</h2>
-            <p className="meta">{draft.place.area}{draft.place.addr && ' · ' + draft.place.addr}{draft.mark.at ? ' · обновлено ' + new Date(draft.mark.at).toLocaleString('ru-RU') : ''}</p>
-            {draft.place.custom && <>
-              <label>Название<input value={draft.place.name} autoFocus onChange={e => setDraft({ ...draft, place: { ...draft.place, name: e.target.value } })} placeholder="ЖК «…», УК «…», ПВЗ Ozon" /></label>
-              <label>Тип<select value={draft.place.kind} onChange={e => setDraft({ ...draft, place: { ...draft.place, kind: e.target.value as Kind } })}>{KINDS.map(k => <option key={k}>{k}</option>)}</select></label>
-              <label>Адрес<input value={draft.place.addr} onChange={e => setDraft({ ...draft, place: { ...draft.place, addr: e.target.value } })} /></label>
-            </>}
-            <div className="ss">
-              {STATUSES.map((s, i) => (
-                <button type="button" key={i} aria-pressed={draft.mark.s === i} onClick={() => setDraft({ ...draft, mark: { ...draft.mark, s: i as Status } })}>
-                  <span className="dot" style={{ background: s.color }} />{s.name}
-                </button>
-              ))}
-            </div>
-            <label>Контакт<input value={draft.mark.contact ?? ''} onChange={e => setDraft({ ...draft, mark: { ...draft.mark, contact: e.target.value } })} placeholder="Телефон, имя, ссылка на чат" /></label>
-            <label>Заметка<textarea value={draft.mark.note ?? ''} onChange={e => setDraft({ ...draft, mark: { ...draft.mark, note: e.target.value } })} placeholder="Что ответили, сколько плакатов, когда повторить" /></label>
+              {(canEdit || d.mark.contact) && <label>Контакт<input value={d.mark.contact ?? ''} onChange={e => setMark({ contact: e.target.value })} placeholder="Телефон, имя, ссылка на чат" /></label>}
+              {(canEdit || d.mark.note) && <label>Заметка<textarea value={d.mark.note ?? ''} onChange={e => setMark({ note: e.target.value })} placeholder="Что ответили, сколько плакатов, когда повторить" /></label>}
+            </fieldset>
             <div className="act">
-              <button type="submit" className="primary">Сохранить</button>
-              <button type="button" onClick={() => setDraft(null)}>Отмена</button>
-              {view === 'list' && <button type="button" onClick={() => { setView('map'); setFly([draft.place.lat, draft.place.lon]); setDraft(null) }}>На карте</button>}
-              {(draft.place.custom || marks[draft.place.id]) && <button type="button" className="danger" onClick={remove}>{draft.place.custom ? 'Удалить точку' : 'Сбросить отметку'}</button>}
+              {canEdit && <button type="submit" className="primary">Сохранить</button>}
+              {view === 'list' && <button type="button" onClick={() => { setView('map'); setFly([d.place.lat, d.place.lon]) }}>На карте</button>}
+              {canEdit && !d.isNew && (d.place.custom || st.marks[d.place.id]) &&
+                <button type="button" className="danger" onClick={remove}>{d.place.custom ? 'Удалить' : 'Сбросить'}</button>}
             </div>
+            {!canEdit && <p className="ro">Только просмотр. Менять отметки может владелец.</p>}
           </form>
         </div>
       )}

@@ -1,0 +1,132 @@
+import type * as GeoJSON from "geojson"
+import { useEffect, useRef } from 'react'
+import * as maplibregl from 'maplibre-gl'
+import type { GeoJSONSource, Map, MapMouseEvent } from 'maplibre-gl'
+import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url'
+import 'maplibre-gl/dist/maplibre-gl.css'
+import { AREAS, BOUNDS } from './geo'
+import { STATUSES, type Place, type Status } from './types'
+
+// Vite кладёт воркер MapLibre отдельным файлом, указываем его явно
+maplibregl.setWorkerUrl(workerUrl)
+
+const C = {
+  land: '#F1F3F6', outline: '#B8BEC9', water: '#D4E4F4', green: '#DCEBD5',
+  road: '#FFFFFF', casing: '#D5D9E0', building: '#FFFFFF', bOutline: '#CDD2DB', label: '#6B7280', accent: '#1F3C88',
+}
+const DATA = import.meta.env.BASE_URL + 'data/'
+const empty = { type: 'FeatureCollection', features: [] } as GeoJSON.FeatureCollection
+
+const AREAS_GJ: GeoJSON.FeatureCollection = {
+  type: 'FeatureCollection',
+  features: AREAS.map(a => ({
+    type: 'Feature', properties: { n: a.n },
+    geometry: { type: 'MultiPolygon', coordinates: a.r.map(r => [r]) },
+  })),
+}
+
+interface Props {
+  places: Place[]
+  statusOf: (p: Place) => Status
+  selected: string | null
+  adding: boolean
+  onSelect: (id: string | null) => void
+  onAdd: (lat: number, lon: number) => void
+  flyTo: [number, number] | null
+}
+
+/**
+ * Карта без подложки города, как в Герцен-навигаторе: белый фон, только Приморский район,
+ * собственные слои из OpenStreetMap (public/data). Тайлы не нужны, камера ограничена районом.
+ */
+export function MapView({ places, statusOf, selected, adding, onSelect, onAdd, flyTo }: Props) {
+  const box = useRef<HTMLDivElement>(null)
+  const map = useRef<Map | null>(null)
+  const cb = useRef({ onSelect, onAdd, adding })
+  cb.current = { onSelect, onAdd, adding }
+
+  useEffect(() => {
+    const [[s, w], [n, e]] = BOUNDS
+    const m = new maplibregl.Map({
+      container: box.current!,
+      bounds: [w, s, e, n],
+      fitBoundsOptions: { padding: 20 },
+      maxBounds: [w - 0.08, s - 0.04, e + 0.08, n + 0.04],
+      minZoom: 8, maxZoom: 19,
+      attributionControl: { compact: true, customAttribution: '© участники OpenStreetMap' },
+      dragRotate: false, pitchWithRotate: false,
+      style: {
+        version: 8,
+        glyphs: 'https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf',
+        sources: {
+          areas: { type: 'geojson', data: AREAS_GJ },
+          base: { type: 'geojson', data: empty },
+          buildings: { type: 'geojson', data: empty },
+          places: { type: 'geojson', data: empty, promoteId: 'id' },
+        },
+        layers: [
+          { id: 'bg', type: 'background', paint: { 'background-color': '#FFFFFF' } },
+          { id: 'land', type: 'fill', source: 'areas', paint: { 'fill-color': C.land } },
+          { id: 'green', type: 'fill', source: 'base', filter: ['==', ['get', 'k'], 'green'], paint: { 'fill-color': C.green } },
+          { id: 'water', type: 'fill', source: 'base', filter: ['==', ['get', 'k'], 'water'], paint: { 'fill-color': C.water } },
+          { id: 'casing', type: 'line', source: 'base', filter: ['==', ['get', 'k'], 'road'], layout: { 'line-cap': 'round', 'line-join': 'round' },
+            paint: { 'line-color': C.casing, 'line-width': ['interpolate', ['exponential', 1.6], ['zoom'], 11, ['match', ['get', 'c'], 1, 3, 2, 2, 0.6], 18, ['match', ['get', 'c'], 1, 28, 2, 22, 3, 14, 8]] } },
+          { id: 'road', type: 'line', source: 'base', filter: ['==', ['get', 'k'], 'road'], layout: { 'line-cap': 'round', 'line-join': 'round' },
+            paint: { 'line-color': C.road, 'line-width': ['interpolate', ['exponential', 1.6], ['zoom'], 11, ['match', ['get', 'c'], 1, 2, 2, 1.2, 0.3], 18, ['match', ['get', 'c'], 1, 24, 2, 19, 3, 12, 6]] } },
+          { id: 'buildings', type: 'fill', source: 'buildings', minzoom: 13.5, paint: { 'fill-color': C.building, 'fill-outline-color': C.bOutline } },
+          { id: 'area-line', type: 'line', source: 'areas', paint: { 'line-color': C.outline, 'line-width': 1.2 } },
+          { id: 'road-label', type: 'symbol', source: 'base', minzoom: 14.5, filter: ['all', ['==', ['get', 'k'], 'road'], ['!=', ['get', 'n'], '']],
+            layout: { 'symbol-placement': 'line', 'text-field': ['get', 'n'], 'text-font': ['Noto Sans Regular'], 'text-size': 11 },
+            paint: { 'text-color': C.label, 'text-halo-color': '#fff', 'text-halo-width': 1.5 } },
+          { id: 'area-label', type: 'symbol', source: 'areas', maxzoom: 13.5,
+            layout: { 'text-field': ['get', 'n'], 'text-font': ['Noto Sans Regular'], 'text-size': 13, 'text-max-width': 8 },
+            paint: { 'text-color': '#9AA1AD', 'text-halo-color': C.land, 'text-halo-width': 2 } },
+          { id: 'place-halo', type: 'circle', source: 'places', filter: ['==', ['get', 'sel'], 1],
+            paint: { 'circle-radius': 16, 'circle-color': C.accent, 'circle-opacity': 0.18 } },
+          { id: 'place', type: 'circle', source: 'places',
+            paint: {
+              'circle-radius': ['interpolate', ['linear'], ['zoom'], 10, ['match', ['get', 'kind'], 'ЖК', 5, 3.5], 16, ['match', ['get', 'kind'], 'ЖК', 10, 7.5]],
+              'circle-color': ['match', ['get', 's'], 1, STATUSES[1].color, 2, STATUSES[2].color, 3, STATUSES[3].color, STATUSES[0].color],
+              'circle-stroke-color': ['case', ['==', ['get', 'sel'], 1], C.accent, '#FFFFFF'],
+              'circle-stroke-width': ['case', ['==', ['get', 'sel'], 1], 3, 2],
+            } },
+          { id: 'place-label', type: 'symbol', source: 'places', minzoom: 15,
+            layout: { 'text-field': ['get', 'name'], 'text-font': ['Noto Sans Regular'], 'text-size': 12, 'text-offset': [0, 1.3], 'text-anchor': 'top', 'text-max-width': 10 },
+            paint: { 'text-color': '#111827', 'text-halo-color': '#fff', 'text-halo-width': 1.5 } },
+        ],
+      },
+    })
+    map.current = m
+    const load = (src: string, file: string) => fetch(DATA + file).then(r => (r.ok ? r.json() : empty)).then(d => (m.getSource(src) as GeoJSONSource | undefined)?.setData(d)).catch(() => {})
+    m.on('load', () => { load('base', 'base.json'); load('buildings', 'buildings.json') })
+    m.on('click', (ev: MapMouseEvent) => {
+      const hit = m.queryRenderedFeatures(ev.point, { layers: ['place'] })[0]
+      if (hit) { cb.current.onSelect(String(hit.properties.id)); return }
+      if (cb.current.adding) cb.current.onAdd(ev.lngLat.lat, ev.lngLat.lng)
+      else cb.current.onSelect(null)
+    })
+    m.on('mouseenter', 'place', () => (m.getCanvas().style.cursor = 'pointer'))
+    m.on('mouseleave', 'place', () => (m.getCanvas().style.cursor = ''))
+    return () => { m.remove(); map.current = null }
+  }, [])
+
+  // Точки и их статусы
+  useEffect(() => {
+    const m = map.current
+    if (!m) return
+    const data: GeoJSON.FeatureCollection = {
+      type: 'FeatureCollection',
+      features: places.map(p => ({
+        type: 'Feature', properties: { id: p.id, name: p.name, kind: p.kind, s: statusOf(p), sel: p.id === selected ? 1 : 0 },
+        geometry: { type: 'Point', coordinates: [p.lon, p.lat] },
+      })),
+    }
+    const set = () => (m.getSource('places') as GeoJSONSource | undefined)?.setData(data)
+    if (m.isStyleLoaded()) set(); else m.once('load', set)
+  }, [places, statusOf, selected])
+
+  useEffect(() => { if (flyTo) map.current?.flyTo({ center: [flyTo[1], flyTo[0]], zoom: 16.5, duration: 600 }) }, [flyTo])
+  useEffect(() => { const c = map.current?.getCanvas(); if (c) c.style.cursor = adding ? 'crosshair' : '' }, [adding])
+
+  return <div className="map"><div ref={box} style={{ position: "absolute", inset: 0 }} /></div>
+}

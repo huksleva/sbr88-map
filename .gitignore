@@ -22,3 +22,7 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# Данные OSM собираются при сборке (npm run data)
+public/data/
+.env.local

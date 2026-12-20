@@ -1,18 +1,32 @@
 # Карта обхода: Приморский район
 
-Трекер расклейки плакатов секции SBR 88: ЖК, управляющие компании, пункты выдачи и спортмагазины Приморского района на карте OpenStreetMap.
+Трекер расклейки плакатов секции SBR 88: ЖК, управляющие компании, пункты выдачи и спортмагазины Приморского района. Статусы: «Не были», «Написали», «Отказ», «Расклеено».
 
-- Статусы: серый «Не были», жёлтый «Написали», красный «Отказ», зелёный «Расклеено».
-- Вид «Список» группирует объекты по муниципальным округам.
-- Объекты загружаются из OpenStreetMap (Overpass API) кнопкой «Обновить данные карты»; свои точки добавляются кнопкой «+ Точка».
-- Отметки хранятся в браузере (localStorage). Перенос между устройствами: «Ещё → Экспорт / Импорт отметок».
+Сайт: https://huksleva.github.io/sbr88-map/
 
-Стек: Vite, React, TypeScript, Leaflet. Границы округов: [Russia_geojson_OSM](https://github.com/timurkanaz/Russia_geojson_OSM), данные © участники OpenStreetMap (ODbL).
+## Как устроено
+
+По образцу Герцен-навигатора: подложки города нет, только район на белом фоне.
+
+- **Карта:** MapLibre GL JS, собственные слои из OpenStreetMap (здания, дороги, вода, зелень). Камера ограничена районом.
+- **Данные OSM** (`public/data/*.json`) выгружает `scripts/import-osm.mjs` при каждой сборке в GitHub Actions и раз в неделю. Сайт не обращается к Overpass сам.
+- **Отметки:** Supabase (читают все, пишет только владелец по правилам RLS). Если Supabase не настроен, отметки хранятся в браузере с экспортом и импортом.
+
+Стек: Vite, React, TypeScript, MapLibre GL JS, Supabase. Границы округов: [Russia_geojson_OSM](https://github.com/timurkanaz/Russia_geojson_OSM). Данные © участники OpenStreetMap (ODbL).
+
+## Запуск
 
 ```bash
 npm i
-npm run dev     # локально
-npm run build   # сборка в dist/
+npm run data    # выгрузить данные OSM (нужен доступ к Overpass)
+npm run dev
 ```
 
-Публикация: push в `main` → GitHub Actions → GitHub Pages (Settings → Pages → Source: GitHub Actions).
+## Supabase
+
+1. Создать проект на supabase.com, в SQL Editor выполнить `docs/supabase.sql` (вписать свою почту).
+2. Authentication → URL Configuration: Site URL `https://huksleva.github.io/sbr88-map/`.
+3. Войти один раз через меню сайта, затем Authentication → Sign In / Providers: выключить «Allow new users to sign up».
+4. В GitHub: Settings → Secrets and variables → Actions → Variables: `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `OWNER_EMAIL`. Перезапустить деплой.
+
+Для локального запуска те же значения кладутся в `.env.local` как `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, `VITE_OWNER_EMAIL`.
