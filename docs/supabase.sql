@@ -17,5 +17,9 @@ create policy "marks are public" on public.marks for select using (true);
 
 -- Менять может только владелец
 create policy "owner writes" on public.marks for all
-  using ((auth.jwt() ->> 'email') = 'your@email.com')
-  with check ((auth.jwt() ->> 'email') = 'your@email.com');
+  using (lower(auth.jwt() ->> 'email') = lower('your@email.com'))
+  with check (lower(auth.jwt() ->> 'email') = lower('your@email.com'));
+
+-- Доступ к таблице через API сайта
+grant select on public.marks to anon, authenticated;
+grant insert, update, delete on public.marks to authenticated;

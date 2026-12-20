@@ -91,6 +91,20 @@ out center tags;`)) {
 }
 save('places.json', places)
 
+// 1б. Контуры ЖК: территории с названиями, чтобы их было видно на карте целиком
+const zk = []
+for (const el of await overpass(`[out:json][timeout:240][bbox:${BBOX}];
+(way["landuse"="residential"]["name"]; relation["landuse"="residential"]["name"];);
+out geom;`)) {
+  const geoms = el.type === 'relation'
+    ? (el.members ?? []).filter(m => m.role === 'outer').map(m => m.geometry)
+    : [el.geometry]
+  const rings = geoms.map(ring).filter(c => c && closed(c))
+  if (!rings.length) continue
+  zk.push({ type: 'Feature', properties: { id: el.type[0] + el.id, n: el.tags?.name ?? '' }, geometry: { type: 'MultiPolygon', coordinates: rings.map(r => [r]) } })
+}
+save('zk.json', fc(zk))
+
 // 2. Подложка: вода, зелень, дороги
 const ROADS = 'motorway|trunk|primary|secondary|tertiary|unclassified|residential|living_street|pedestrian'
 const base = []

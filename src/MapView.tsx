@@ -63,6 +63,7 @@ export function MapView({ places, statusOf, selected, adding, onSelect, onAdd, f
           base: { type: 'geojson', data: empty },
           buildings: { type: 'geojson', data: empty },
           places: { type: 'geojson', data: empty, promoteId: 'id' },
+          zk: { type: 'geojson', data: empty, promoteId: 'id' },
         },
         layers: [
           { id: 'bg', type: 'background', paint: { 'background-color': '#FFFFFF' } },
@@ -70,10 +71,14 @@ export function MapView({ places, statusOf, selected, adding, onSelect, onAdd, f
           { id: 'green', type: 'fill', source: 'base', filter: ['==', ['get', 'k'], 'green'], paint: { 'fill-color': C.green } },
           { id: 'water', type: 'fill', source: 'base', filter: ['==', ['get', 'k'], 'water'], paint: { 'fill-color': C.water } },
           { id: 'casing', type: 'line', source: 'base', filter: ['==', ['get', 'k'], 'road'], layout: { 'line-cap': 'round', 'line-join': 'round' },
-            paint: { 'line-color': C.casing, 'line-width': ['interpolate', ['exponential', 1.6], ['zoom'], 11, ['match', ['get', 'c'], 1, 3, 2, 2, 0.6], 18, ['match', ['get', 'c'], 1, 28, 2, 22, 3, 14, 8]] } },
+            paint: { 'line-color': C.casing, 'line-width': ['interpolate', ['exponential', 1.6], ['zoom'], 10, ['match', ['get', 'c'], 1, 2.5, 2, 1.5, 0.5], 18, ['match', ['get', 'c'], 1, 28, 2, 22, 3, 14, 8]] } },
           { id: 'road', type: 'line', source: 'base', filter: ['==', ['get', 'k'], 'road'], layout: { 'line-cap': 'round', 'line-join': 'round' },
             paint: { 'line-color': C.road, 'line-width': ['interpolate', ['exponential', 1.6], ['zoom'], 11, ['match', ['get', 'c'], 1, 2, 2, 1.2, 0.3], 18, ['match', ['get', 'c'], 1, 24, 2, 19, 3, 12, 6]] } },
-          { id: 'buildings', type: 'fill', source: 'buildings', minzoom: 13.5, paint: { 'fill-color': C.building, 'fill-outline-color': C.bOutline } },
+          { id: 'zk-fill', type: 'fill', source: 'zk',
+            paint: { 'fill-color': ['match', ['coalesce', ['feature-state', 's'], 0], 1, STATUSES[1].color, 2, STATUSES[2].color, 3, STATUSES[3].color, C.accent], 'fill-opacity': ['interpolate', ['linear'], ['zoom'], 10, 0.22, 16, 0.12] } },
+          { id: 'zk-line', type: 'line', source: 'zk',
+            paint: { 'line-color': ['match', ['coalesce', ['feature-state', 's'], 0], 1, STATUSES[1].color, 2, STATUSES[2].color, 3, STATUSES[3].color, C.accent], 'line-width': ['interpolate', ['linear'], ['zoom'], 10, 0.8, 16, 2], 'line-opacity': 0.7 } },
+          { id: 'buildings', type: 'fill', source: 'buildings', minzoom: 12, paint: { 'fill-color': C.building, 'fill-outline-color': C.bOutline } },
           { id: 'area-line', type: 'line', source: 'areas', paint: { 'line-color': C.outline, 'line-width': 1.2 } },
           { id: 'road-label', type: 'symbol', source: 'base', minzoom: 14.5, filter: ['all', ['==', ['get', 'k'], 'road'], ['!=', ['get', 'n'], '']],
             layout: { 'symbol-placement': 'line', 'text-field': ['get', 'n'], 'text-font': ['Noto Sans Regular'], 'text-size': 11 },
@@ -90,7 +95,7 @@ export function MapView({ places, statusOf, selected, adding, onSelect, onAdd, f
               'circle-stroke-color': ['case', ['==', ['get', 'sel'], 1], C.accent, '#FFFFFF'],
               'circle-stroke-width': ['case', ['==', ['get', 'sel'], 1], 3, 2],
             } },
-          { id: 'place-label', type: 'symbol', source: 'places', minzoom: 15,
+          { id: 'place-label', type: 'symbol', source: 'places', minzoom: 13,
             layout: { 'text-field': ['get', 'name'], 'text-font': ['Noto Sans Regular'], 'text-size': 12, 'text-offset': [0, 1.3], 'text-anchor': 'top', 'text-max-width': 10 },
             paint: { 'text-color': '#111827', 'text-halo-color': '#fff', 'text-halo-width': 1.5 } },
         ],
@@ -99,12 +104,13 @@ export function MapView({ places, statusOf, selected, adding, onSelect, onAdd, f
     map.current = m
     const load = (src: string, file: string) => fetch(DATA + file).then(r => (r.ok ? r.json() : empty)).then(d => (m.getSource(src) as GeoJSONSource | undefined)?.setData(d)).catch(() => {})
     m.on('load', () => {
+      load('zk', 'zk.json')
       m.fitBounds([w, s, e, n], { padding: { top: 100, bottom: 80, left: 12, right: 12 }, animate: false })
       load('base', 'base.json'); load('buildings', 'buildings.json')
     })
     m.on('click', (ev: MapMouseEvent) => {
-      const hit = m.queryRenderedFeatures(ev.point, { layers: ['place'] })[0]
-      if (hit) { cb.current.onSelect(String(hit.properties.id)); return }
+      const hit = m.queryRenderedFeatures(ev.point, { layers: ['place'] })[0] ?? m.queryRenderedFeatures(ev.point, { layers: ['zk-fill'] })[0]
+      if (hit && !cb.current.adding) { cb.current.onSelect(String(hit.properties.id)); return }
       if (cb.current.adding) cb.current.onAdd(ev.lngLat.lat, ev.lngLat.lng)
       else cb.current.onSelect(null)
     })
@@ -124,7 +130,10 @@ export function MapView({ places, statusOf, selected, adding, onSelect, onAdd, f
         geometry: { type: 'Point', coordinates: [p.lon, p.lat] },
       })),
     }
-    const set = () => (m.getSource('places') as GeoJSONSource | undefined)?.setData(data)
+    const set = () => {
+      (m.getSource('places') as GeoJSONSource | undefined)?.setData(data)
+      for (const p of places) if (p.kind === 'ЖК') m.setFeatureState({ source: 'zk', id: p.id }, { s: statusOf(p) })
+    }
     if (m.isStyleLoaded()) set(); else m.once('load', set)
   }, [places, statusOf, selected])
 
