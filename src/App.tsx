@@ -2,17 +2,15 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Session } from '@supabase/supabase-js'
 import { MapView } from './MapView'
 import { areaOf } from './geo'
-import { OWNER, cloud, loadState, onSession, removeMark, saveMark, signIn, signOut, type State } from './backend'
+import { AccessPanel } from './AccessPanel'
+import { VIEWER, cloud, googleEnabled, listUsers, loadAccess, loadState, loginError, onSession, removeMark, requestAccess, saveMark, signIn, signInGoogle, signOut, type Access, type State, type User } from './backend'
 import { KINDS, STATUSES, type Kind, type Mark, type Place, type Status } from './types'
+import { errText, fmt } from './util'
 
 type Draft = { place: Place; mark: Mark; isNew: boolean }
 const toggle = <T,>(a: T[], v: T) => (a.includes(v) ? a.filter(x => x !== v) : [...a, v])
 const sameText = (a?: Mark, b?: Mark) => (a?.note ?? '') === (b?.note ?? '') && (a?.contact ?? '') === (b?.contact ?? '')
-const errText = (e: unknown) => {
-  const m = String((e as Error)?.message ?? e)
-  return /fetch|network|abort|timeout|timed out/i.test(m) ? 'нет связи, попробуйте ещё раз' : m
-}
-const fmt = (t: number) => new Date(t).toLocaleString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
+const samePlace = (a?: Place, b?: Place) => a?.name === b?.name && a?.addr === b?.addr && a?.kind === b?.kind
 
 /** Больше строк за раз список не показывает, чтобы телефон не тормозил */
 const LIMIT = 700
@@ -36,8 +34,13 @@ export default function App() {
   const [email, setEmail] = useState('')
   const fileRef = useRef<HTMLInputElement>(null)
 
-  const email0 = session?.user.email?.toLowerCase()
-  const canEdit = !cloud || (!!email0 && (!OWNER || email0 === OWNER))
+  const [access, setAccess] = useState<Access>(VIEWER)
+  const [google, setGoogle] = useState(false)
+  const [users, setUsers] = useState<User[] | null>(null)
+  const [usersErr, setUsersErr] = useState('')
+  const [panel, setPanel] = useState(false)
+  const canEdit = access.marks || access.points || access.notes
+  const asked = access.admin ? (users ?? []).filter(u => u.state === 'asked').length : 0
 
   const say = (t: string) => { setToast(t); setTimeout(() => setToast(x => (x === t ? '' : x)), 3500) }
 
@@ -45,18 +48,60 @@ export default function App() {
   const stRef = useRef(st)
   const edits = useRef(0)
   const saving = useRef(0)
+  const loads = useRef(0)
   const apply = useCallback((s: State) => { stRef.current = s; setSt(s) }, [])
   const reload = useCallback(() => {
     if (saving.current) return
     const before = edits.current
-    loadState().then(s => { if (edits.current === before) apply(s) }).catch(e => say('Не удалось загрузить отметки: ' + errText(e)))
+    const n = ++loads.current
+    Promise.all([loadState(), loadAccess()]).then(([s, a]) => {
+      if (n !== loads.current) return // уже идёт более новая загрузка
+      setAccess(a)
+      if (edits.current !== before) return
+      // Открытую карточку, в которой ничего не вводили, обновляем: иначе следующее нажатие
+      // записало бы старую заметку поверх той, что успел оставить другой редактор
+      const old = stRef.current
+      setDraft(c => {
+        if (!c || c.isNew) return c
+        const id = c.place.id, was = old.custom.find(x => x.id === id), now = s.custom.find(x => x.id === id)
+        return {
+          ...c,
+          mark: sameText(c.mark, old.marks[id]) ? s.marks[id] ?? { s: 0, at: 0 } : { ...c.mark, s: s.marks[id]?.s ?? 0 },
+          place: now && samePlace(c.place, was) ? now : c.place,
+        }
+      })
+      apply(s)
+    }).catch(e => say('Не удалось загрузить отметки: ' + errText(e)))
   }, [apply])
+
+  // Запросы на доступ: администратору приходят сами, пока сайт открыт
+  const known = useRef<Set<string> | null>(null)
+  const refreshUsers = useCallback(async () => {
+    try {
+      const list = await listUsers()
+      const now = list.filter(u => u.state === 'asked')
+      const fresh = now.filter(u => !known.current?.has(u.user_id))
+      if (fresh.length) say(fresh.length === 1 ? `Запрос на доступ: ${fresh[0].name || fresh[0].email}` : `Новых запросов на доступ: ${fresh.length}`)
+      known.current = new Set(now.map(u => u.user_id))
+      setUsers(list); setUsersErr('')
+    } catch (e) { setUsersErr(errText(e)) }
+  }, [])
+  useEffect(() => {
+    if (!access.admin) { setUsers(null); setPanel(false); known.current = null; return }
+    const tick = () => { if (!document.hidden) refreshUsers() }
+    tick()
+    const t = setInterval(tick, 60_000)
+    addEventListener('focus', tick)
+    return () => { clearInterval(t); removeEventListener('focus', tick) }
+  }, [access.admin, refreshUsers])
 
   useEffect(() => {
     const base = import.meta.env.BASE_URL + 'data/'
     fetch(base + 'places.json').then(r => (r.ok ? r.json() : [])).then(setOsm).catch(() => {})
     fetch(base + 'meta.json').then(r => r.json()).then(m => setMeta(new Date(m.at).toLocaleDateString('ru-RU'))).catch(() => {})
     reload()
+    googleEnabled().then(setGoogle).catch(() => {})
+    if (loginError) say('Войти не получилось: ' + errText(new Error(loginError)))
     const off = onSession(s => { setSession(s); reload() })
     const onFocus = () => { if (cloud) reload() }
     addEventListener('focus', onFocus)
@@ -89,7 +134,7 @@ export default function App() {
     if (draft.isNew) return !!(draft.place.name.trim() || draft.place.addr.trim() || draft.mark.note || draft.mark.contact)
     const old = st.custom.find(x => x.id === draft.place.id)
     return !sameText(draft.mark, st.marks[draft.place.id]) ||
-      (!!old && (old.name !== draft.place.name || old.addr !== draft.place.addr || old.kind !== draft.place.kind))
+      (!!old && !samePlace(old, draft.place))
   }
   const leave = () => !dirty() || confirm('Закрыть карточку? Введённый текст не сохранён.')
   function close() { if (leave()) setDraft(null) }
@@ -179,6 +224,13 @@ export default function App() {
     } catch (e) { say('Не удалось прочитать файл: ' + ((e as Error).message ?? e)) }
   }
 
+  async function ask() {
+    try { await requestAccess(); say('Запрос отправлен') } catch (e) { say('Не получилось: ' + errText(e)) }
+    reload()
+  }
+  const login = (send: () => Promise<void>, ok = '') => send().then(() => { if (ok) say(ok) }, e => say('Войти не получилось: ' + errText(e)))
+  const role = access.admin ? 'Администратор' : canEdit ? 'Редактор' : 'Зритель'
+
   const d = draft
   const setPlace = (p: Partial<Place>) => d && setDraft({ ...d, place: { ...d.place, ...p } })
   const busy = !!d && pending.includes(d.place.id)
@@ -193,8 +245,9 @@ export default function App() {
         <div className="card search">
           <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></svg>
           <input type="search" placeholder="Улица, дом, ЖК, заметка" value={q} onChange={e => setQ(e.target.value)} aria-label="Поиск" />
-          <button className="icon" aria-label="Меню" aria-expanded={menu} onClick={() => setMenu(!menu)}>
+          <button className="icon" aria-label={asked ? `Меню, запросов на доступ: ${asked}` : 'Меню'} aria-expanded={menu} onClick={() => setMenu(!menu)}>
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" /></svg>
+            {asked > 0 && <em className="badge">{asked}</em>}
           </button>
         </div>
         <div className="chips">
@@ -246,7 +299,7 @@ export default function App() {
       <nav className="dock card">
         <button aria-pressed={view === 'map'} onClick={() => setView('map')}>Карта</button>
         <button aria-pressed={view === 'list'} onClick={() => { setView('list'); setAdding(false) }}>Список</button>
-        {canEdit && <button className={'add' + (adding ? ' on' : '')} onClick={() => { if (!leave()) return; setAdding(!adding); setView('map'); setDraft(null) }}>{adding ? 'Отмена' : '+ Точка'}</button>}
+        {access.points && <button className={'add' + (adding ? ' on' : '')} onClick={() => { if (!leave()) return; setAdding(!adding); setView('map'); setDraft(null) }}>{adding ? 'Отмена' : '+ Точка'}</button>}
       </nav>
       {adding && <div className="hint">Нажмите на карте, где находится объект</div>}
       {toast && <div className="toast" role="status">{toast}</div>}
@@ -260,12 +313,24 @@ export default function App() {
               <button key={k} className="chip" aria-pressed={kindF.includes(k)} onClick={() => setKindF(f => toggle(f, k))}>{k}</button>
             ))}</div>
             {cloud && (session
-              ? <p className="who">{canEdit ? 'Вы вошли как' : 'Только просмотр:'} {session.user.email} <button className="link" onClick={() => signOut()}>Выйти</button></p>
-              : <form className="login" onSubmit={async e => { e.preventDefault(); try { await signIn(email); say('Ссылка для входа отправлена на почту') } catch (er) { say('Не вышло: ' + ((er as Error).message ?? er)) } }}>
-                  <p className="label">Вход для редактирования</p>
-                  <input type="email" required placeholder="Почта" value={email} onChange={e => setEmail(e.target.value)} autoComplete="email" />
-                  <button type="submit">Прислать ссылку</button>
-                </form>)}
+              ? <div className="login">
+                  <p className="who"><b>{role}</b> · {session.user.email} <button className="link" onClick={() => signOut()}>Выйти</button></p>
+                  {access.admin && <button className="primary" onClick={() => { setMenu(false); setPanel(true); refreshUsers() }}>Доступ{asked > 0 && ` · запросов: ${asked}`}</button>}
+                  {!canEdit && (access.state === 'asked' ? <p className="tip">Запрос на права отправлен. Когда администратор его примет, здесь появятся кнопки для отметок.</p>
+                    : access.state === 'declined' ? <p className="tip">Запрос на права отклонён. Карту можно смотреть.</p>
+                    : <button className="primary" onClick={ask}>Запросить права редактора</button>)}
+                </div>
+              : <div className="login">
+                  <p className="label">Вход. Смотреть карту можно и без него</p>
+                  {google && <button className="primary" onClick={() => login(signInGoogle)}>Войти через Google</button>}
+                  {google ? <details><summary>Войти по ссылке на почту</summary><form className="login" onSubmit={e => { e.preventDefault(); login(() => signIn(email), 'Ссылка для входа отправлена на почту') }}>
+                    <input type="email" required placeholder="Почта" value={email} onChange={e => setEmail(e.target.value)} autoComplete="email" aria-label="Почта" />
+                    <button type="submit">Прислать ссылку</button>
+                  </form></details> : <form className="login" onSubmit={e => { e.preventDefault(); login(() => signIn(email), 'Ссылка для входа отправлена на почту') }}>
+                    <input type="email" required placeholder="Почта" value={email} onChange={e => setEmail(e.target.value)} autoComplete="email" aria-label="Почта" />
+                    <button type="submit">Прислать ссылку</button>
+                  </form>}
+                </div>)}
             {!cloud && <>
               <p className="label">Отметки хранятся в этом браузере</p>
               <div className="row2"><button onClick={exportJson}>Экспорт</button><button onClick={() => fileRef.current?.click()}>Импорт</button></div>
@@ -275,6 +340,8 @@ export default function App() {
           </div>
         </div>
       )}
+
+      {panel && access.admin && <AccessPanel users={users} error={usersErr} refresh={refreshUsers} onClose={() => setPanel(false)} say={say} />}
 
       {d && (
         <div className={'sheet-wrap' + (view === 'list' ? ' modal' : '')} onClick={e => e.target === e.currentTarget && close()}>
@@ -292,29 +359,29 @@ export default function App() {
             </div>
             <fieldset disabled={!canEdit}>
               {d.place.custom && <>
-                <label>Название<input value={d.place.name} autoFocus={d.isNew} onChange={e => setPlace({ name: e.target.value })} placeholder="ЖК «…», УК «…», ПВЗ Ozon" /></label>
+                <label>Название<input value={d.place.name} autoFocus={d.isNew} disabled={!access.points} onChange={e => setPlace({ name: e.target.value })} placeholder="ЖК «…», УК «…», ПВЗ Ozon" /></label>
                 <div className="row2">
-                  <label>Тип<select value={d.place.kind} onChange={e => setPlace({ kind: e.target.value as Kind })}>{KINDS.map(k => <option key={k}>{k}</option>)}</select></label>
-                  <label>Адрес<input value={d.place.addr} onChange={e => setPlace({ addr: e.target.value })} /></label>
+                  <label>Тип<select value={d.place.kind} disabled={!access.points} onChange={e => setPlace({ kind: e.target.value as Kind })}>{KINDS.map(k => <option key={k}>{k}</option>)}</select></label>
+                  <label>Адрес<input value={d.place.addr} disabled={!access.points} onChange={e => setPlace({ addr: e.target.value })} /></label>
                 </div>
               </>}
               <div className="status">
                 {STATUSES.map((s, i) => (
-                  <button type="button" key={i} aria-pressed={d.mark.s === i} disabled={busy} onClick={() => pick(i as Status)} style={{ ['--c' as string]: s.color }}>
+                  <button type="button" key={i} aria-pressed={d.mark.s === i} disabled={busy || !access.marks} onClick={() => pick(i as Status)} style={{ ['--c' as string]: s.color }}>
                     <i />{s.name}
                   </button>
                 ))}
               </div>
-              {canEdit && <label>Контакт<input value={d.mark.contact ?? ''} onChange={e => setMark({ contact: e.target.value })} placeholder="Телефон, имя, ссылка на чат" /></label>}
-              {canEdit && <label>Заметка<textarea value={d.mark.note ?? ''} onChange={e => setMark({ note: e.target.value })} placeholder="Что ответили, сколько плакатов, когда повторить" /></label>}
+              {access.notes && <label>Контакт<input value={d.mark.contact ?? ''} onChange={e => setMark({ contact: e.target.value })} placeholder="Телефон, имя, ссылка на чат" /></label>}
+              {access.notes && <label>Заметка<textarea value={d.mark.note ?? ''} onChange={e => setMark({ note: e.target.value })} placeholder="Что ответили, сколько плакатов, когда повторить" /></label>}
             </fieldset>
             <div className="act">
-              {canEdit && <button type="submit" className="primary" disabled={busy}>{busy ? 'Сохраняю…' : d.isNew || d.place.custom ? 'Сохранить' : 'Сохранить заметку'}</button>}
+              {(access.notes || (d.place.custom && access.points)) && <button type="submit" className="primary" disabled={busy}>{busy ? 'Сохраняю…' : d.isNew || d.place.custom ? 'Сохранить' : 'Сохранить заметку'}</button>}
               {view === 'list' && <button type="button" onClick={() => { setView('map'); setFly([d.place.lat, d.place.lon]) }}>На карте</button>}
-              {canEdit && !d.isNew && (d.place.custom || st.marks[d.place.id]) &&
+              {(d.place.custom ? access.points : access.marks) && !d.isNew && (d.place.custom || st.marks[d.place.id]) &&
                 <button type="button" className="danger" disabled={busy} onClick={remove}>{d.place.custom ? 'Удалить' : 'Сбросить'}</button>}
             </div>
-            {!canEdit && <p className="ro">Только просмотр. Менять отметки может владелец.</p>}
+            {!canEdit && <p className="ro">Только просмотр. Чтобы отмечать, {session ? 'запросите права' : 'войдите'} в меню.</p>}
           </form>
         </div>
       )}

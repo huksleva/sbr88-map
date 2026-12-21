@@ -8,8 +8,12 @@ export interface State { marks: Record<string, Mark>; custom: Place[] }
 
 const URL_ = import.meta.env.VITE_SUPABASE_URL as string | undefined
 const KEY = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined
-/** Почта владельца: только ему показываются кнопки правки (сервер проверяет сам) */
-export const OWNER = (import.meta.env.VITE_OWNER_EMAIL as string | undefined)?.toLowerCase()
+/** Почта владельца нужна, только пока в базе не выполнен новый docs/supabase.sql с ролями */
+const OWNER = (import.meta.env.VITE_OWNER_EMAIL as string | undefined)?.toLowerCase()
+
+/** Ошибка входа, с которой вернул Google или ссылка из письма. Читаем до createClient: он чистит адрес */
+export const loginError = new URLSearchParams(location.hash.slice(1)).get('error_description') ?? new URLSearchParams(location.search).get('error_description')
+if (loginError) history.replaceState(null, '', location.pathname)
 
 const sb: SupabaseClient | null = URL_ && KEY ? createClient(URL_, KEY) : null
 export const cloud = Boolean(sb)
@@ -19,7 +23,7 @@ const readLocal = <T,>(k: string, d: T): T => { try { const s = localStorage.get
 const writeLocal = (k: string, v: unknown) => { try { localStorage.setItem(k, JSON.stringify(v)) } catch { /* нет места */ } }
 
 /** Все отметки: из Supabase, если он подключён, иначе из этого браузера.
- *  Контакты и заметки лежат в marks_private: их отдаёт только владельцу. */
+ *  Контакты и заметки лежат в marks_private: база отдаёт их только тем, у кого есть право notes. */
 export async function loadState(): Promise<State> {
   if (!sb) return { marks: readLocal(LK.marks, {}), custom: readLocal(LK.custom, []) }
   const { data, error } = await sb.from('marks').select('id, s, place, at')
@@ -55,10 +59,57 @@ export async function saveMark(next: State, id: string, mark: Mark, place?: Plac
 
 export async function removeMark(next: State, id: string) {
   if (!sb) { writeLocal(LK.marks, next.marks); writeLocal(LK.custom, next.custom); return }
-  const priv = await sb.from('marks_private').delete().eq('id', id).abortSignal(limit())
-  if (priv.error) throw priv.error
-  const pub = await sb.from('marks').delete().eq('id', id).abortSignal(limit())
+  const pub = await sb.from('marks').delete().eq('id', id).select('id').abortSignal(limit())
   if (pub.error) throw pub.error
+  if (!pub.data.length) { // без прав база молча ничего не удаляет: отличаем это от «уже удалили до нас»
+    const left = await sb.from('marks').select('id').eq('id', id).abortSignal(limit())
+    if (left.error) throw left.error
+    if (left.data.length) throw Object.assign(new Error('нет прав на удаление'), { code: '42501' })
+  }
+  const priv = await sb.from('marks_private').delete().eq('id', id).abortSignal(limit())
+  if (priv.error && priv.error.code !== '42501') throw priv.error
+}
+
+/** Функции, которые администратор включает каждому отдельно */
+export interface Rights { marks: boolean; points: boolean; notes: boolean }
+export interface Access extends Rights { admin: boolean; state: 'asked' | 'granted' | 'declined' | null }
+export interface User extends Access { user_id: string; email: string; name: string; asked_at: string | null }
+
+export const VIEWER: Access = { admin: false, state: null, marks: false, points: false, notes: false }
+const FULL: Access = { admin: false, state: null, marks: true, points: true, notes: true }
+
+/** Что можно текущему посетителю. Это только для кнопок: запреты проверяет база */
+export async function loadAccess(): Promise<Access> {
+  if (!sb) return FULL
+  const { data: { session } } = await sb.auth.getSession()
+  if (!session) return VIEWER
+  const { data, error } = await sb.rpc('my_access').abortSignal(limit())
+  if (error?.code === 'PGRST202') return session.user.email?.toLowerCase() === OWNER ? FULL : VIEWER // роли в базе ещё не заведены
+  if (error) throw error
+  return data as Access
+}
+
+async function call(fn: string, args?: Record<string, unknown>) {
+  if (!sb) throw new Error('база не подключена')
+  const { data, error } = await sb.rpc(fn, args).abortSignal(limit())
+  if (error) throw error
+  return data
+}
+export const requestAccess = () => call('request_access')
+export const listUsers = () => call('list_users') as Promise<User[]>
+export const setAccess = (id: string, r: Rights) => call('set_access', { target: id, can_marks: r.marks, can_points: r.points, can_notes: r.notes })
+export const declineAccess = (id: string) => call('decline_access', { target: id })
+
+/** Включён ли в Supabase вход через Google: пока нет, кнопку не показываем */
+export async function googleEnabled(): Promise<boolean> {
+  if (!URL_ || !KEY) return false
+  const r = await fetch(`${URL_}/auth/v1/settings`, { headers: { apikey: KEY }, signal: limit() })
+  return r.ok && Boolean((await r.json()).external?.google)
+}
+export async function signInGoogle() {
+  if (!sb) return
+  const { error } = await sb.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: location.origin + location.pathname, queryParams: { prompt: 'select_account' } } })
+  if (error) throw error
 }
 
 export function onSession(cb: (s: Session | null) => void) {
