@@ -8,6 +8,7 @@
     "build": "tsc -b && vite build",
     "lint": "oxlint",
     "preview": "vite preview",
+    "test": "node --test scripts/address.test.mjs",
     "data": "node scripts/import-osm.mjs"
   },
   "dependencies": {

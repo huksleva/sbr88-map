@@ -30,26 +30,34 @@ export async function loadState(): Promise<State> {
     if (r.place) st.custom.push(r.place)
   }
   const priv = await sb.from('marks_private').select('id, note, contact')
-  if (!priv.error) for (const r of priv.data as Pick<Row, 'id' | 'note' | 'contact'>[]) {
+  // 42501 = нет прав: так база отвечает посетителю без входа. Любую другую ошибку показываем,
+  // иначе заметки молча пропадут с экрана и их можно будет затереть пустыми.
+  if (priv.error && priv.error.code !== '42501') throw priv.error
+  for (const r of (priv.data ?? []) as Pick<Row, 'id' | 'note' | 'contact'>[]) {
     if (st.marks[r.id]) st.marks[r.id] = { ...st.marks[r.id], note: r.note ?? '', contact: r.contact ?? '' }
   }
   return st
 }
 
-/** Сохраняет отметку (и свою точку, если она своя) */
-export async function saveMark(next: State, id: string, mark: Mark, place?: Place) {
+/** На плохой связи не ждём бесконечно: лучше сказать об ошибке и дать повторить */
+const limit = () => AbortSignal.timeout(15_000)
+
+/** Сохраняет отметку (и свою точку, если она своя). text = false: контакт и заметка не менялись, не трогаем их */
+export async function saveMark(next: State, id: string, mark: Mark, place?: Place, text = true) {
   if (!sb) { writeLocal(LK.marks, next.marks); writeLocal(LK.custom, next.custom); return }
-  const pub = await sb.from('marks').upsert({ id, s: mark.s, place: place ?? null, at: new Date(mark.at).toISOString() })
+  if (text) {
+    const priv = await sb.from('marks_private').upsert({ id, note: mark.note || null, contact: mark.contact || null }).abortSignal(limit())
+    if (priv.error) throw priv.error
+  }
+  const pub = await sb.from('marks').upsert({ id, s: mark.s, place: place ?? null, at: new Date(mark.at).toISOString() }).abortSignal(limit())
   if (pub.error) throw pub.error
-  const priv = await sb.from('marks_private').upsert({ id, note: mark.note || null, contact: mark.contact || null })
-  if (priv.error) throw priv.error
 }
 
 export async function removeMark(next: State, id: string) {
   if (!sb) { writeLocal(LK.marks, next.marks); writeLocal(LK.custom, next.custom); return }
-  const priv = await sb.from('marks_private').delete().eq('id', id)
+  const priv = await sb.from('marks_private').delete().eq('id', id).abortSignal(limit())
   if (priv.error) throw priv.error
-  const pub = await sb.from('marks').delete().eq('id', id)
+  const pub = await sb.from('marks').delete().eq('id', id).abortSignal(limit())
   if (pub.error) throw pub.error
 }
 

@@ -33,17 +33,18 @@ interface Props {
   onSelect: (id: string | null) => void
   onAdd: (lat: number, lon: number) => void
   flyTo: [number, number] | null
+  say: (text: string) => void
 }
 
 /**
  * Карта без подложки города, как в Герцен-навигаторе: белый фон, только Приморский район,
  * собственные слои из OpenStreetMap (public/data). Тайлы не нужны, камера ограничена районом.
  */
-export function MapView({ places, statusOf, selected, adding, onSelect, onAdd, flyTo }: Props) {
+export function MapView({ places, statusOf, selected, adding, onSelect, onAdd, flyTo, say }: Props) {
   const box = useRef<HTMLDivElement>(null)
   const map = useRef<Map | null>(null)
-  const cb = useRef({ onSelect, onAdd, adding })
-  cb.current = { onSelect, onAdd, adding }
+  const cb = useRef({ onSelect, onAdd, adding, say })
+  cb.current = { onSelect, onAdd, adding, say }
 
   useEffect(() => {
     const [[s, w], [n, e]] = BOUNDS
@@ -54,6 +55,7 @@ export function MapView({ places, statusOf, selected, adding, onSelect, onAdd, f
       maxBounds: [w - 0.35, s - 0.3, e + 0.35, n + 0.3],
       minZoom: 8, maxZoom: 19,
       attributionControl: { compact: true, customAttribution: '© участники OpenStreetMap' },
+      locale: { 'GeolocateControl.FindMyLocation': 'Моё местоположение', 'GeolocateControl.LocationNotAvailable': 'Местоположение недоступно' },
       dragRotate: false, pitchWithRotate: false,
       style: {
         version: 8,
@@ -113,6 +115,14 @@ export function MapView({ places, statusOf, selected, adding, onSelect, onAdd, f
       },
     })
     map.current = m
+    // Где я: координаты остаются в браузере, на сервер не уходят
+    const geo = new maplibregl.GeolocateControl({
+      positionOptions: { enableHighAccuracy: true, timeout: 15_000 },
+      fitBoundsOptions: { maxZoom: 16.5 }, trackUserLocation: true,
+    })
+    m.addControl(geo, 'bottom-right')
+    geo.on('error', e => cb.current.say(e.code === 1 ? 'Разрешите доступ к местоположению в настройках браузера' : 'Не удалось определить местоположение'))
+    geo.on('outofmaxbounds', () => cb.current.say('Вы далеко от Приморского района'))
     const load = (src: string, file: string) => fetch(DATA + file).then(r => (r.ok ? r.json() : empty)).then(d => (m.getSource(src) as GeoJSONSource | undefined)?.setData(d)).catch(() => {})
     m.on('load', () => {
       load('zk', 'zk.json')
@@ -150,7 +160,8 @@ export function MapView({ places, statusOf, selected, adding, onSelect, onAdd, f
       (m.getSource('places') as GeoJSONSource | undefined)?.setData(data)
       for (const p of places) if (p.kind === 'ЖК') m.setFeatureState({ source: 'zk', id: p.id }, { s: statusOf(p) })
     }
-    if (m.isStyleLoaded()) set(); else m.once('load', set)
+    // Не isStyleLoaded(): он ложный и после load, пока догружаются данные, и тогда точки терялись
+    if (m.getSource('places')) set(); else m.once('load', set)
   }, [places, statusOf, selected])
 
   useEffect(() => { if (flyTo) map.current?.flyTo({ center: [flyTo[1], flyTo[0]], zoom: 16.5, duration: 600 }) }, [flyTo])

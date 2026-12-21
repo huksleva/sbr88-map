@@ -2,6 +2,7 @@
 // здания, дороги, воду и зелень Приморского района. Результат: public/data/*.json.
 // Запускается при каждой сборке в GitHub Actions: сайт не ходит в Overpass сам.
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs'
+import { addrOf, addressIndex, short } from './address.mjs'
 
 const AREAS = JSON.parse(readFileSync(new URL('../src/data/mo.json', import.meta.url)))
 const SERVERS = [
@@ -86,12 +87,10 @@ out center tags;`)) {
   places.push({
     id: el.type[0] + el.id, kind, area, lat: rd(p.lat), lon: rd(p.lon),
     name: t.name || t.brand || t.operator || (kind === 'ПВЗ' ? 'Пункт выдачи' : 'Без названия'),
-    addr: [t['addr:street'], t['addr:housenumber']].filter(Boolean).join(', '),
+    addr: addrOf(t),
   })
 }
 // 1а. Жилые дома: каждый многоквартирный дом района с адресом
-const short = st => st.replace(/^улица /, 'ул. ').replace(/ улица$/, ' ул.').replace(/^проспект /, 'пр. ').replace(/ проспект$/, ' пр.')
-  .replace(/^переулок /, 'пер. ').replace(/ переулок$/, ' пер.').replace(/ шоссе$/, ' ш.').replace(/ бульвар$/, ' б-р').replace(/ набережная$/, ' наб.')
 let houses = 0
 for (const el of await overpass(`[out:json][timeout:240][bbox:${BBOX}];
 (
@@ -111,7 +110,6 @@ out center tags;`)) {
   houses++
 }
 console.log(`жилых домов: ${houses}`)
-save('places.json', places)
 
 // 1б. Контуры ЖК: территории с названиями, чтобы их было видно на карте целиком
 const zk = []
@@ -155,11 +153,22 @@ out geom;`)) {
 }
 save('base.json', fc(base))
 
-// 3. Здания
+// 3. Здания: рисуем их и берём из них адреса
 const buildings = []
-for (const el of await overpass(`[out:json][timeout:300][bbox:${BBOX}];way["building"];out geom;`)) {
+const els = await overpass(`[out:json][timeout:300][bbox:${BBOX}];way["building"];out geom;`)
+for (const el of els) {
   const c = ring(el.geometry)
   if (c && closed(c)) buildings.push({ type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: [c] } })
 }
 save('buildings.json', fc(buildings))
+
+// 4. Адреса для УК, ПВЗ и магазинов, у которых в OSM они не заполнены
+// Дома-отношения (с дворами) и адреса отдельными точками. Без них обойдёмся: сборку из-за них не роняем
+const extra = await overpass(`[out:json][timeout:120][bbox:${BBOX}];
+(relation["building"]["addr:housenumber"]; node["addr:housenumber"]["addr:street"];);
+out geom;`).catch(err => { console.warn('Дополнительные адреса не загрузились: ' + err); return [] })
+const addressAt = addressIndex([...els, ...extra])
+for (const p of places) if (!p.addr && p.kind !== 'ЖК' && p.kind !== 'Дом') p.addr = addressAt(p.lon, p.lat)
+console.log(`без адреса: ${places.filter(p => !p.addr && p.kind !== 'ЖК' && p.kind !== 'Дом').length}`)
+save('places.json', places)
 writeFileSync(new URL('meta.json', OUT), JSON.stringify({ at: new Date().toISOString() }))
