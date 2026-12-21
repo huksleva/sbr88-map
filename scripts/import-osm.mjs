@@ -5,7 +5,7 @@ import { readFileSync, writeFileSync, mkdirSync } from 'node:fs'
 import { addrOf, addressIndex } from './address.mjs'
 
 const AREAS = JSON.parse(readFileSync(new URL('../src/data/mo.json', import.meta.url)))
-const SERVERS = [
+const SERVERS = process.env.OVERPASS ? [process.env.OVERPASS] : [
   'https://overpass-api.de/api/interpreter',
   'https://overpass.private.coffee/api/interpreter',
   'https://maps.mail.ru/osm/tools/overpass/api/interpreter',
@@ -29,10 +29,13 @@ function inRing(x, y, r) {
 const areaOf = (lon, lat) => AREAS.find(m => m.r.some(r => inRing(lon, lat, r)))?.n ?? null
 const rd = v => Math.round(v * 1e5) / 1e5
 
+/** Серверы Overpass часто перегружены: обходим все по кругу с паузой, а не долбим один */
+const ROUNDS = 3, PAUSE = Number(process.env.OVERPASS_PAUSE ?? 15_000)
 async function overpass(query) {
   let last
-  for (const url of SERVERS) {
-    for (let attempt = 0; attempt < 2; attempt++) {
+  for (let round = 0; round < ROUNDS; round++) {
+    if (round) await new Promise(f => setTimeout(f, PAUSE))
+    for (const url of SERVERS) {
       try {
         const r = await fetch(url, {
           method: 'POST',
@@ -42,11 +45,23 @@ async function overpass(query) {
         })
         if (!r.ok) throw new Error(`${url} ${r.status}`)
         return (await r.json()).elements
-      } catch (err) { last = err; console.warn(String(err)); await new Promise(f => setTimeout(f, 5000)) }
+      } catch (err) { last = err; console.warn(String(err)) }
     }
   }
   throw last
 }
+
+/** Не ответил ни один сервер: берём прошлую выгрузку с самого сайта, чтобы сборка не падала */
+const SITE = 'https://huksleva.github.io/sbr88-map/data/'
+let stale = false
+async function previous(name, err) {
+  console.warn(`::warning::${name}: OpenStreetMap не ответил (${err}), беру прошлые данные с сайта`)
+  stale = true
+  const r = await fetch(SITE + name, { signal: AbortSignal.timeout(60_000) })
+  if (!r.ok) throw new Error(`${name}: прошлых данных тоже нет (${r.status})`)
+  return r.json()
+}
+const previousPlaces = async err => (await previous('places.json', err)).filter(p => p.kind === 'ЖК' || p.kind === 'УК')
 
 /** Кольцо из геометрии пути Overpass, если оно хоть одной точкой в районе */
 function ring(geom) {
@@ -67,7 +82,8 @@ const save = (name, data) => {
 mkdirSync(OUT, { recursive: true })
 
 // 1. Объекты для обхода
-const places = []
+let places = []
+try {
 for (const el of await overpass(`[out:json][timeout:240][bbox:${BBOX}];
 (
   way["landuse"="residential"]["name"];
@@ -87,8 +103,10 @@ out center tags;`)) {
     addr: addrOf(t),
   })
 }
+} catch (err) { places = await previousPlaces(err) }
 // 1а. Контуры ЖК: территории с названиями, чтобы их было видно на карте целиком
-const zk = []
+let zk = []
+try {
 for (const el of await overpass(`[out:json][timeout:240][bbox:${BBOX}];
 (way["landuse"="residential"]["name"]; relation["landuse"="residential"]["name"];);
 out geom;`)) {
@@ -99,11 +117,13 @@ out geom;`)) {
   if (!rings.length) continue
   zk.push({ type: 'Feature', properties: { id: el.type[0] + el.id, n: el.tags?.name ?? '' }, geometry: { type: 'MultiPolygon', coordinates: rings.map(r => [r]) } })
 }
+} catch (err) { zk = (await previous('zk.json', err)).features }
 save('zk.json', fc(zk))
 
 // 2. Подложка: вода, зелень, дороги
 const ROADS = 'motorway|trunk|primary|secondary|tertiary|unclassified|residential|living_street|pedestrian'
-const base = []
+let base = []
+try {
 for (const el of await overpass(`[out:json][timeout:240][bbox:${BBOX}];
 (
   way["natural"="water"]; way["waterway"="riverbank"]; relation["natural"="water"];
@@ -127,25 +147,34 @@ out geom;`)) {
     }
   }
 }
+} catch (err) { base = (await previous('base.json', err)).features }
 save('base.json', fc(base))
 
 // 3. Здания: рисуем их и берём из них адреса
-const buildings = []
-const els = await overpass(`[out:json][timeout:300][bbox:${BBOX}];way["building"];out geom;`)
+let buildings = [], els = []
+try {
+els = await overpass(`[out:json][timeout:300][bbox:${BBOX}];way["building"];out geom;`)
 for (const el of els) {
   const c = ring(el.geometry)
   const n = el.tags?.['addr:housenumber'] // номер дома подписан на карте, чтобы ориентироваться
   if (c && closed(c)) buildings.push({ type: 'Feature', properties: n ? { n } : {}, geometry: { type: 'Polygon', coordinates: [c] } })
 }
+} catch (err) { buildings = (await previous('buildings.json', err)).features }
 save('buildings.json', fc(buildings))
 
 // 4. Адреса для УК, у которых в OSM они не заполнены
 // Дома-отношения (с дворами) и адреса отдельными точками. Без них обойдёмся: сборку из-за них не роняем
-const extra = await overpass(`[out:json][timeout:120][bbox:${BBOX}];
+const extra = !els.length ? [] : await overpass(`[out:json][timeout:120][bbox:${BBOX}];
 (relation["building"]["addr:housenumber"]; node["addr:housenumber"]["addr:street"];);
 out geom;`).catch(err => { console.warn('Дополнительные адреса не загрузились: ' + err); return [] })
 const addressAt = addressIndex([...els, ...extra])
 for (const p of places) if (!p.addr && p.kind === 'УК') p.addr = addressAt(p.lon, p.lat)
+if (!els.length && places.some(p => !p.addr && p.kind === 'УК')) { // здания не загрузились: адреса УК берём прошлые
+  const old = new Map((await previousPlaces('нет зданий').catch(() => [])).map(p => [p.id, p.addr]))
+  for (const p of places) if (!p.addr && p.kind === 'УК') p.addr = old.get(p.id) ?? ''
+}
 console.log(`без адреса: ${places.filter(p => !p.addr && p.kind === 'УК').length}`)
 save('places.json', places)
-writeFileSync(new URL('meta.json', OUT), JSON.stringify({ at: new Date().toISOString() }))
+// Дата в меню сайта: если хоть что-то взято из прошлой выгрузки, оставляем прошлую
+const meta = stale ? await previous('meta.json', 'часть данных прошлая').catch(() => null) : null
+writeFileSync(new URL('meta.json', OUT), JSON.stringify(meta ?? { at: new Date().toISOString() }))
