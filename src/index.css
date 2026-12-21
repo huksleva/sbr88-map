@@ -46,7 +46,6 @@ svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; 
 
 .login .who b { color: var(--text); }
 .login .tip, .menu .tip { margin: 0; }
-.login summary { cursor: pointer; font-size: 13px; color: var(--muted); padding: 10px 0; }
 .search .icon { position: relative; }
 .badge { position: absolute; top: 3px; right: 2px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: #E5322D; color: #fff; font: 700 11px/18px "Golos Text", system-ui, sans-serif; text-align: center; }
 /* Раздел «Доступ» */

@@ -35,7 +35,7 @@ export default function App() {
   const fileRef = useRef<HTMLInputElement>(null)
 
   const [access, setAccess] = useState<Access>(VIEWER)
-  const [google, setGoogle] = useState(false)
+  const [google, setGoogle] = useState<boolean | null>(null) // null = ещё не знаем
   const [users, setUsers] = useState<User[] | null>(null)
   const [usersErr, setUsersErr] = useState('')
   const [panel, setPanel] = useState(false)
@@ -100,7 +100,7 @@ export default function App() {
     fetch(base + 'places.json').then(r => (r.ok ? r.json() : [])).then(setOsm).catch(() => {})
     fetch(base + 'meta.json').then(r => r.json()).then(m => setMeta(new Date(m.at).toLocaleDateString('ru-RU'))).catch(() => {})
     reload()
-    googleEnabled().then(setGoogle).catch(() => {})
+    googleEnabled().then(setGoogle).catch(() => setGoogle(false))
     if (loginError) say('Войти не получилось: ' + errText(new Error(loginError)))
     const off = onSession(s => { setSession(s); reload() })
     const onFocus = () => { if (cloud) reload() }
@@ -322,11 +322,9 @@ export default function App() {
                 </div>
               : <div className="login">
                   <p className="label">Вход. Смотреть карту можно и без него</p>
-                  {google && <button className="primary" onClick={() => login(signInGoogle)}>Войти через Google</button>}
-                  {google ? <details><summary>Войти по ссылке на почту</summary><form className="login" onSubmit={e => { e.preventDefault(); login(() => signIn(email), 'Ссылка для входа отправлена на почту') }}>
-                    <input type="email" required placeholder="Почта" value={email} onChange={e => setEmail(e.target.value)} autoComplete="email" aria-label="Почта" />
-                    <button type="submit">Прислать ссылку</button>
-                  </form></details> : <form className="login" onSubmit={e => { e.preventDefault(); login(() => signIn(email), 'Ссылка для входа отправлена на почту') }}>
+                  {google && <><button className="primary" onClick={() => login(signInGoogle)}>Войти через Google</button><p className="tip">После входа можно запросить права редактора.</p></>}
+                  {/* Запасной вход владельца: только если Google выключен или недоступен */}
+                  {google === false && <form className="login" onSubmit={e => { e.preventDefault(); login(() => signIn(email), 'Ссылка для входа отправлена на почту') }}>
                     <input type="email" required placeholder="Почта" value={email} onChange={e => setEmail(e.target.value)} autoComplete="email" aria-label="Почта" />
                     <button type="submit">Прислать ссылку</button>
                   </form>}
