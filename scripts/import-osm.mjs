@@ -44,7 +44,13 @@ async function overpass(query) {
           signal: AbortSignal.timeout(300_000),
         })
         if (!r.ok) throw new Error(`${url} ${r.status}`)
-        return (await r.json()).elements
+        const j = await r.json()
+        // Перегруженный сервер может отдать с кодом 200 обрывок (remark) или старую копию: так с карты пропадали ЖК
+        if (j.remark) throw new Error(`${url} неполный ответ: ${j.remark}`)
+        const age = (Date.now() - Date.parse(j.osm3s?.timestamp_osm_base)) / 864e5
+        if (!(age < 7)) throw new Error(`${url} устаревшие данные: ${j.osm3s?.timestamp_osm_base}`)
+        if (!j.elements?.length) throw new Error(`${url} пустой ответ`)
+        return j.elements
       } catch (err) { last = err; console.warn(String(err)) }
     }
   }
