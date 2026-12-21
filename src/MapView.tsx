@@ -47,7 +47,7 @@ export function MapView({ places, statusOf, selected, adding, onSelect, onAdd, f
   const map = useRef<Map | null>(null)
   const loc = useRef<ReturnType<typeof locator> | null>(null)
   const [locState, setLocState] = useState<LocateState>('off')
-  const [help, setHelp] = useState<'site' | 'system' | null>(null)
+  const [help, setHelp] = useState<'denied' | 'system' | null>(null)
   const cb = useRef({ onSelect, onAdd, adding, say, flyTo })
   cb.current = { onSelect, onAdd, adding, say, flyTo }
 
@@ -128,7 +128,7 @@ export function MapView({ places, statusOf, selected, adding, onSelect, onAdd, f
     })
     map.current = m
     loc.current = locator(m, setLocState, (f: LocateFail) => {
-      if (f === 'site' || f === 'system') setHelp(f)
+      if (f === 'denied' || f === 'system') setHelp(f)
       else cb.current.say({
         dismissed: 'Доступ не выдан. Нажмите кнопку ещё раз и выберите «Разрешить»',
         signal: 'Не удалось определить местоположение, попробуйте ещё раз',

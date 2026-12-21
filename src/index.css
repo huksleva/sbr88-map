@@ -121,5 +121,6 @@ fieldset:disabled .status button:not([aria-pressed=true]) { opacity: .45; }
 @keyframes blink { to { opacity: .15; } }
 @media (max-width: 700px) { .locate { bottom: calc(max(16px, env(safe-area-inset-bottom)) + 112px); } .map .maplibregl-ctrl-bottom-right { bottom: calc(max(16px, env(safe-area-inset-bottom)) + 60px); } }
 .steps { margin: 0; padding-left: 22px; display: grid; gap: 8px; }
+.menu h3 { margin: 4px 0 -4px; font-size: 15px; }
 .maplibregl-ctrl-attrib { font-size: 11px; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }

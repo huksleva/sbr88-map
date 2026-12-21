@@ -1,8 +1,8 @@
 import type * as GeoJSON from 'geojson'
 import type { GeoJSONSource, Map } from 'maplibre-gl'
 
-/** Почему не вышло: запрет для сайта, запрет в системе, человек закрыл вопрос, нет сигнала, далеко */
-export type LocateFail = 'site' | 'system' | 'dismissed' | 'signal' | 'far'
+/** Почему не вышло: запрет (для сайта или в системе, не различить), точно запрет в системе, человек закрыл вопрос, нет сигнала, далеко */
+export type LocateFail = 'denied' | 'system' | 'dismissed' | 'signal' | 'far'
 export type LocateState = 'off' | 'wait' | 'on'
 
 const permission = () => navigator.permissions?.query({ name: 'geolocation' }).then(p => p.state, () => null) ?? Promise.resolve(null)
@@ -45,8 +45,9 @@ export function locator(m: Map, onState: (s: LocateState) => void, onFail: (f: L
       if (watch === null || (me && e.code !== 1)) return // сигнал пропал ненадолго: оставляем последнее место
       stop()
       if (e.code !== 1) { onFail('signal'); return }
+      // Chrome отвечает denied и тогда, когда сайту доступ разрешён, а запрещает Windows. Поэтому denied не значит «запрет для сайта»
       const p = await permission()
-      onFail(p === 'granted' ? 'system' : p === 'prompt' ? 'dismissed' : 'site')
+      onFail(p === 'granted' ? 'system' : p === 'prompt' ? 'dismissed' : 'denied')
     }, { enableHighAccuracy: true, timeout: 20_000, maximumAge: 10_000 })
   }
   return {
