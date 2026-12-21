@@ -9,7 +9,8 @@
     "lint": "oxlint",
     "preview": "vite preview",
     "test": "node --test scripts/address.test.mjs scripts/access.test.mjs",
-    "data": "node scripts/import-osm.mjs"
+    "data": "node scripts/import-osm.mjs",
+    "og": "node scripts/og.mjs"
   },
   "dependencies": {
     "@fontsource-variable/golos-text": "^5.3.1",
