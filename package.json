@@ -12,6 +12,7 @@
     "data": "node scripts/import-osm.mjs"
   },
   "dependencies": {
+    "@fontsource-variable/golos-text": "^5.3.1",
     "@supabase/supabase-js": "^2.120.1",
     "maplibre-gl": "^6.23.0",
     "react": "^19.3.1",

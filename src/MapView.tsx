@@ -48,8 +48,8 @@ export function MapView({ places, statusOf, selected, adding, onSelect, onAdd, f
   const loc = useRef<ReturnType<typeof locator> | null>(null)
   const [locState, setLocState] = useState<LocateState>('off')
   const [help, setHelp] = useState<'site' | 'system' | null>(null)
-  const cb = useRef({ onSelect, onAdd, adding, say })
-  cb.current = { onSelect, onAdd, adding, say }
+  const cb = useRef({ onSelect, onAdd, adding, say, flyTo })
+  cb.current = { onSelect, onAdd, adding, say, flyTo }
 
   useEffect(() => {
     const [[s, w], [n, e]] = BOUNDS
@@ -66,6 +66,7 @@ export function MapView({ places, statusOf, selected, adding, onSelect, onAdd, f
         glyphs: 'https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf',
         sources: {
           areas: { type: 'geojson', data: AREAS_GJ },
+          names: { type: 'geojson', data: AREAS_GJ }, // отдельно от заливки: подписи ждут шрифт с чужого сервера, район ждать не должен
           base: { type: 'geojson', data: empty },
           buildings: { type: 'geojson', data: empty },
           places: { type: 'geojson', data: empty, promoteId: 'id', cluster: true, clusterMaxZoom: 11, clusterRadius: 30,
@@ -94,7 +95,7 @@ export function MapView({ places, statusOf, selected, adding, onSelect, onAdd, f
           { id: 'road-label', type: 'symbol', source: 'base', minzoom: 14.5, filter: ['all', ['==', ['get', 'k'], 'road'], ['!=', ['get', 'n'], '']],
             layout: { 'symbol-placement': 'line', 'text-field': ['get', 'n'], 'text-font': ['Noto Sans Regular'], 'text-size': 11 },
             paint: { 'text-color': C.label, 'text-halo-color': '#fff', 'text-halo-width': 1.5 } },
-          { id: 'area-label', type: 'symbol', source: 'areas', maxzoom: 13.5,
+          { id: 'area-label', type: 'symbol', source: 'names', maxzoom: 13.5,
             layout: { 'text-field': ['get', 'n'], 'text-font': ['Noto Sans Regular'], 'text-size': 13, 'text-max-width': 8 },
             paint: { 'text-color': '#9AA1AD', 'text-halo-color': C.land, 'text-halo-width': 2 } },
           { id: 'cluster', type: 'circle', source: 'places', filter: ['has', 'point_count'],
@@ -134,11 +135,21 @@ export function MapView({ places, statusOf, selected, adding, onSelect, onAdd, f
         far: 'Вы далеко от Приморского района',
       }[f])
     })
-    const load = (src: string, file: string) => fetch(DATA + file).then(r => (r.ok ? r.json() : empty)).then(d => (m.getSource(src) as GeoJSONSource | undefined)?.setData(d)).catch(() => {})
+    const load = (src: string, file: string) => fetch(DATA + file).then(r => { if (!r.ok) throw new Error(file); return r.json() }).then(d => { if (map.current === m) (m.getSource(src) as GeoJSONSource | undefined)?.setData(d) })
+    // Дома видны только вблизи (слой с 12), поэтому и грузим их, когда карту приблизили. Не вышло: повторим при следующем движении
+    let houses = false
+    const loadHouses = () => {
+      if (houses || m.getZoom() < 11.5) return
+      houses = true
+      load('buildings', 'buildings.json').catch(() => { houses = false })
+    }
     m.on('load', () => {
-      load('zk', 'zk.json')
-      m.fitBounds([w, s, e, n], { padding: { top: 100, bottom: 80, left: 12, right: 12 }, animate: false })
-      load('base', 'base.json'); load('buildings', 'buildings.json')
+      load('zk', 'zk.json').catch(() => {})
+      // Пока карта грузилась, в списке могли выбрать объект: тогда камера уже летит к нему
+      if (!cb.current.flyTo) m.fitBounds([w, s, e, n], { padding: { top: 100, bottom: 80, left: 12, right: 12 }, animate: false })
+      load('base', 'base.json').catch(() => {})
+      loadHouses()
+      m.on('zoom', loadHouses); m.on('moveend', loadHouses)
     })
     m.on('click', (ev: MapMouseEvent) => {
       const cl = m.queryRenderedFeatures(ev.point, { layers: ['cluster'] })[0]

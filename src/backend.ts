@@ -33,8 +33,10 @@ export async function loadState(): Promise<State> {
     st.marks[r.id] = { s: r.s as Mark['s'], at: Date.parse(r.at) }
     if (r.place) st.custom.push(r.place)
   }
+  // Без входа заметки закрыты всегда, не спрашиваем
+  if (!(await sb.auth.getSession()).data.session) return st
   const priv = await sb.from('marks_private').select('id, note, contact')
-  // 42501 = нет прав: так база отвечает посетителю без входа. Любую другую ошибку показываем,
+  // 42501 = нет прав на заметки. Любую другую ошибку показываем,
   // иначе заметки молча пропадут с экрана и их можно будет затереть пустыми.
   if (priv.error && priv.error.code !== '42501') throw priv.error
   for (const r of (priv.data ?? []) as Pick<Row, 'id' | 'note' | 'contact'>[]) {

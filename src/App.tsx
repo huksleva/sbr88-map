@@ -1,11 +1,19 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Session } from '@supabase/supabase-js'
-import { MapView } from './MapView'
 import { areaOf } from './geo'
 import { AccessPanel } from './AccessPanel'
 import { VIEWER, cloud, googleEnabled, listUsers, loadAccess, loadState, loginError, onSession, removeMark, requestAccess, saveMark, signIn, signInGoogle, signOut, type Access, type State, type User } from './backend'
 import { KINDS, KIND_NAMES, STATUSES, type Kind, type Mark, type Place, type Status } from './types'
 import { errText, fmt } from './util'
+
+/** Карта тяжёлая: сначала показываем поиск и кнопки, её код грузим после первой отрисовки */
+const MapView = lazy(async () => {
+  await new Promise<void>(done => { requestAnimationFrame(() => setTimeout(done)); setTimeout(done, 500) }) // в фоновой вкладке кадров нет
+  try { return { default: (await import('./MapView')).MapView } } catch { return { default: MapFailed } }
+})
+function MapFailed() {
+  return <div className="map map-off"><p>Карта не загрузилась. Проверьте интернет</p><button onClick={() => location.reload()}>Обновить страницу</button></div>
+}
 
 type Draft = { place: Place; mark: Mark; isNew: boolean }
 const toggle = <T,>(a: T[], v: T) => (a.includes(v) ? a.filter(x => x !== v) : [...a, v])
@@ -237,8 +245,8 @@ export default function App() {
 
   return (
     <div className={'app' + (view === 'list' ? ' is-list' : '')}>
-      <MapView places={shown} statusOf={statusOf} selected={d?.place.id ?? null} adding={adding}
-        onSelect={open} onAdd={addAt} flyTo={fly} say={say} />
+      <Suspense fallback={<div className="map" />}><MapView places={shown} statusOf={statusOf} selected={d?.place.id ?? null} adding={adding}
+        onSelect={open} onAdd={addAt} flyTo={fly} say={say} /></Suspense>
 
       <div className="top">
         <div className="card search">
