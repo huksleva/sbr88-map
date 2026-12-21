@@ -7,6 +7,7 @@ import 'maplibre-gl/dist/maplibre-gl.css'
 import { AREAS, BOUNDS } from './geo'
 import { LocateHelp } from './LocateHelp'
 import { locator, type LocateFail, type LocateState } from './locate'
+import { Presence } from './Presence'
 import { STATUSES, type Place, type Status } from './types'
 
 // Vite кладёт воркер MapLibre отдельным файлом, указываем его явно
@@ -195,6 +196,6 @@ export function MapView({ places, statusOf, selected, adding, onSelect, onAdd, f
     <button className={'locate card ' + locState} aria-label={name} title={name} onClick={() => loc.current?.press()}>
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="7" /><circle className="dot" cx="12" cy="12" r="3" /><path d="M12 2v3M12 19v3M2 12h3M19 12h3" /></svg>
     </button>
-    {help && <LocateHelp why={help} onClose={() => setHelp(null)} onRetry={() => { setHelp(null); loc.current?.press() }} />}
+    <Presence>{help && <LocateHelp why={help} onClose={() => setHelp(null)} onRetry={() => { setHelp(null); loc.current?.press() }} />}</Presence>
   </>
 }

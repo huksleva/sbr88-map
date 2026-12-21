@@ -2,6 +2,8 @@ import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } fro
 import type { Session } from '@supabase/supabase-js'
 import { areaOf } from './geo'
 import { AccessPanel } from './AccessPanel'
+import { ConfirmHost, confirmBox } from './confirm'
+import { Presence } from './Presence'
 import { VIEWER, cloud, googleEnabled, listUsers, loadAccess, loadState, loginError, onSession, removeMark, requestAccess, saveMark, signIn, signInGoogle, signOut, type Access, type State, type User } from './backend'
 import { KINDS, KIND_NAMES, STATUSES, type Kind, type Mark, type Place, type Status } from './types'
 import { errText, fmt } from './util'
@@ -35,7 +37,7 @@ export default function App() {
   const [draft, setDraft] = useState<Draft | null>(null)
   const [fly, setFly] = useState<[number, number] | null>(null)
   const [menu, setMenu] = useState(false)
-  const [toast, setToast] = useState('')
+  const [toast, setToast] = useState<{ text: string; undo?: () => void } | null>(null)
   const [email, setEmail] = useState('')
   const fileRef = useRef<HTMLInputElement>(null)
 
@@ -47,7 +49,10 @@ export default function App() {
   const canEdit = access.marks || access.points || access.notes
   const asked = access.admin ? (users ?? []).filter(u => u.state === 'asked').length : 0
 
-  const say = (t: string) => { setToast(t); setTimeout(() => setToast(x => (x === t ? '' : x)), 3500) }
+  const say = (text: string, undo?: () => void) => {
+    const t = { text, undo }
+    setToast(t); setTimeout(() => setToast(x => (x === t ? null : x)), undo ? 6000 : 3500)
+  }
 
   // Последнее состояние и счётчик правок: ответ сервера, запрошенный до правки, её не затрёт
   const stRef = useRef(st)
@@ -143,11 +148,11 @@ export default function App() {
     return !sameText(draft.mark, st.marks[draft.place.id]) ||
       (!!old && !samePlace(old, draft.place))
   }
-  const leave = () => !dirty() || confirm('Закрыть карточку? Введённый текст не сохранён.')
-  function close() { if (leave()) setDraft(null) }
-  function open(id: string | null) {
+  const leave = async () => !dirty() || confirmBox({ title: 'Закрыть без сохранения?', text: 'Введённый текст пропадёт.', yes: 'Закрыть', danger: true })
+  async function close() { if (await leave()) setDraft(null) }
+  async function open(id: string | null) {
     if (id && id === draft?.place.id) return
-    if (!leave()) return
+    if (!await leave()) return
     if (!id) { setDraft(null); return }
     const place = all.find(p => p.id === id)
     if (place) setDraft({ place: { ...place }, mark: st.marks[id] ?? { s: 0, at: 0 }, isNew: false })
@@ -192,7 +197,14 @@ export default function App() {
     const set = (v: Status, at: number) => setDraft(c => (c?.place.id === id ? { ...c, mark: { ...c.mark, s: v, at } } : c))
     set(s, d.isNew ? 0 : Date.now())
     if (d.isNew) return
-    if (await store(d, s)) say(`${STATUSES[s].name}: сохранено`)
+    if (await store(d, s)) say(`${STATUSES[s].name}: сохранено`, async () => {
+      setToast(null)
+      const place = d.place.custom ? stRef.current.custom.find(x => x.id === id) : d.place
+      if (!place) return // точку уже удалили
+      if (!await store({ place, mark: stRef.current.marks[id] ?? { s: 0, at: 0 }, isNew: false }, d.mark.s)) return
+      set(d.mark.s, Date.now())
+      say(`Вернули: ${STATUSES[d.mark.s].name}`)
+    })
     else set(d.mark.s, d.mark.at)
   }
   async function save() {
@@ -205,7 +217,10 @@ export default function App() {
   }
   async function remove() {
     if (!draft) return
-    const id = draft.place.id, own = draft.place.custom
+    const id = draft.place.id, own = draft.place.custom, name = st.custom.find(x => x.id === id)?.name ?? draft.place.name
+    if (!await confirmBox(own
+      ? { title: `Удалить точку «${name}»?`, text: 'Вместе с ней удалятся статус, контакт и заметка. Вернуть их не получится.', yes: 'Удалить', danger: true }
+      : { title: `Сбросить отметку «${name}»?`, text: 'Статус станет «Не были», контакт и заметка сотрутся. Вернуть их не получится.', yes: 'Сбросить', danger: true })) return
     const ok = await commit(id, x => {
       const marks = { ...x.marks }; delete marks[id]
       return { marks, custom: x.custom.filter(c => c.id !== id) }
@@ -224,6 +239,7 @@ export default function App() {
     try {
       const j = JSON.parse(await f.text()) as State
       if (!j.marks) throw new Error('в файле нет отметок')
+      if (!await confirmBox({ title: `Загрузить отметок: ${Object.keys(j.marks).length}?`, text: 'Если объект уже отмечен, его отметка заменится на ту, что в файле.', yes: 'Загрузить' })) return
       const next: State = { marks: { ...st.marks, ...j.marks }, custom: [...st.custom.filter(x => !j.custom?.some(y => y.id === x.id)), ...(j.custom ?? [])] }
       apply(next)
       for (const [id, m] of Object.entries(j.marks)) await saveMark(next, id, m, j.custom?.find(c => c.id === id))
@@ -231,6 +247,9 @@ export default function App() {
     } catch (e) { say('Не удалось прочитать файл: ' + ((e as Error).message ?? e)) }
   }
 
+  async function leaveAccount() {
+    if (await confirmBox({ title: 'Выйти из аккаунта?', text: 'Чтобы снова ставить отметки, нужно будет войти.', yes: 'Выйти' })) signOut()
+  }
   async function ask() {
     try { await requestAccess(); say('Запрос отправлен') } catch (e) { say('Не получилось: ' + errText(e)) }
     reload()
@@ -264,7 +283,7 @@ export default function App() {
             </button>
           ))}
         </div>
-        {view === 'list' && (
+        <Presence>{view === 'list' && (
           <div className="chips" role="group" aria-label="Тип объекта">
             {[null, ...kinds].map(k => (
               <button key={k ?? 'all'} className="chip" aria-pressed={listKind === k} onClick={() => setKindSel(k)}>
@@ -272,10 +291,10 @@ export default function App() {
               </button>
             ))}
           </div>
-        )}
+        )}</Presence>
       </div>
 
-      {view === 'list' && (
+      <Presence>{view === 'list' && (
         <section className="list">
           <div className="list-in">
             {!listed.length && <p className="empty">{all.length ? 'Ничего не найдено' : 'Объекты ещё не загружены'}</p>}
@@ -299,16 +318,18 @@ export default function App() {
             ))}
           </div>
         </section>
-      )}
+      )}</Presence>
 
       <nav className="dock card">
-        <button aria-pressed={view === 'map'} onClick={() => setView('map')}>Карта</button>
-        <button aria-pressed={view === 'list'} onClick={() => { setView('list'); setAdding(false) }}>Список</button>
-        {access.points && <button className={'add' + (adding ? ' on' : '')} onClick={() => { if (!leave()) return; setAdding(!adding); setView('map'); setDraft(null) }}>{adding ? 'Отмена' : '+ Точка'}</button>}
+        <div className={'tabs' + (view === 'list' ? ' second' : '')}>
+          <button aria-pressed={view === 'map'} onClick={() => setView('map')}>Карта</button>
+          <button aria-pressed={view === 'list'} onClick={() => { setView('list'); setAdding(false) }}>Список</button>
+        </div>
+        {access.points && <button className={'add' + (adding ? ' on' : '')} onClick={async () => { if (!await leave()) return; setAdding(!adding); setView('map'); setDraft(null) }}>{adding ? 'Отмена' : '+ Точка'}</button>}
       </nav>
-      {adding && <div className="hint">Нажмите на карте, где находится объект</div>}
-      {toast && <div className="toast" role="status">{toast}</div>}
-      {menu && (
+      <Presence>{adding && <div className="hint">Нажмите на карте, где находится объект</div>}</Presence>
+      <Presence>{toast && <div className="toast" role="status">{toast.text}{toast.undo && <button className="link" onClick={toast.undo}>Отменить</button>}</div>}</Presence>
+      <Presence>{menu && (
         <div className="sheet-wrap modal" onClick={e => e.target === e.currentTarget && setMenu(false)}>
           <div className="sheet card menu">
             <div className="grip" />
@@ -319,7 +340,7 @@ export default function App() {
             ))}</div>
             {cloud && (session
               ? <div className="login">
-                  <p className="who"><b>{role}</b> · {session.user.email} <button className="link" onClick={() => signOut()}>Выйти</button></p>
+                  <p className="who"><b>{role}</b> · {session.user.email} <button className="link" onClick={leaveAccount}>Выйти</button></p>
                   {access.admin && <button className="primary" onClick={() => { setMenu(false); setPanel(true); refreshUsers() }}>Доступ{asked > 0 && ` · запросов: ${asked}`}</button>}
                   {!canEdit && (access.state === 'asked' ? <p className="tip">Запрос на права отправлен. Когда администратор его примет, здесь появятся кнопки для отметок.</p>
                     : access.state === 'declined' ? <p className="tip">Запрос на права отклонён. Карту можно смотреть.</p>
@@ -342,12 +363,12 @@ export default function App() {
             <p className="foot">Объектов: {all.length}{meta && ` · данные OSM от ${meta}`}</p>
           </div>
         </div>
-      )}
+      )}</Presence>
 
-      {panel && access.admin && <AccessPanel users={users} error={usersErr} refresh={refreshUsers} onClose={() => setPanel(false)} say={say} />}
+      <Presence>{panel && access.admin && <AccessPanel users={users} error={usersErr} refresh={refreshUsers} onClose={() => setPanel(false)} say={say} />}</Presence>
 
-      {d && (
-        <div className={'sheet-wrap' + (view === 'list' ? ' modal' : '')} onClick={e => e.target === e.currentTarget && close()}>
+      <Presence>{d && (
+        <div key={view} className={'sheet-wrap' + (view === 'list' ? ' modal' : '')} onClick={e => e.target === e.currentTarget && close()}>
           <form className="sheet card" onSubmit={e => { e.preventDefault(); save() }}>
             <div className="grip" />
             <div className="head">
@@ -387,7 +408,8 @@ export default function App() {
             {!canEdit && <p className="ro">Только просмотр. Чтобы отмечать, {session ? 'запросите права' : 'войдите'} в меню.</p>}
           </form>
         </div>
-      )}
+      )}</Presence>
+      <ConfirmHost />
     </div>
   )
 }

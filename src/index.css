@@ -1,14 +1,15 @@
 /* Палитра как в Герцен-навигаторе: светлая и спокойная, акцент только на важном */
 :root {
   --primary: #1F3C88; --bg: #FFFFFF; --surface: #F1F2F5; --text: #111827; --muted: #6B7280; --border: #E5E7EB;
-  --shadow: 0 4px 16px rgb(17 24 39 / .12); --r: 14px;
+  --shadow: 0 4px 16px rgb(17 24 39 / .12); --r: 14px; --ease: cubic-bezier(.3, .7, .2, 1);
   color-scheme: light;
 }
 * { box-sizing: border-box; min-width: 0; }
 html, body, #root { height: 100%; margin: 0; }
 body { font: 16px/1.4 "Golos Text Variable", system-ui, sans-serif; color: var(--text); background: var(--bg); -webkit-tap-highlight-color: transparent; }
 button, input, select, textarea { font: inherit; color: inherit; }
-button { min-height: 44px; padding: 0 16px; border-radius: 12px; border: 1px solid var(--border); background: var(--bg); cursor: pointer; font-weight: 500; }
+button { min-height: 44px; padding: 0 16px; border-radius: 12px; border: 1px solid var(--border); background: var(--bg); cursor: pointer; font-weight: 500; transition: background-color .2s, border-color .2s, color .2s, opacity .2s, scale .12s; }
+button:active:not(:disabled) { scale: .97; }
 :focus-visible { outline: 3px solid color-mix(in srgb, var(--primary) 45%, transparent); outline-offset: 2px; }
 svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
 .app { position: relative; height: 100%; overflow: hidden; }
@@ -17,18 +18,20 @@ svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; 
 .card { background: var(--bg); border-radius: var(--r); box-shadow: var(--shadow); }
 
 /* Верх: поиск и статусы */
-.top { position: absolute; top: 0; left: 0; right: 0; padding: max(10px, env(safe-area-inset-top)) 10px 0; z-index: 10; display: grid; gap: 6px; max-width: 520px; pointer-events: none; }
-.top > * { pointer-events: auto; }
+.top { position: absolute; top: 0; left: 0; right: 0; padding: max(10px, env(safe-area-inset-top)) 10px 0; z-index: 10; display: grid; gap: 6px; pointer-events: none; transition: background-color .25s; }
+/* Ширина и отступ числами, а не auto: иначе поиск при смене вкладки прыгал бы, а не ехал */
+.search, .chips { width: 100%; max-width: 500px; margin-left: 0; transition: max-width .3s var(--ease), margin-left .3s var(--ease); }
+.search, .chip { pointer-events: auto; }
 .search { display: flex; align-items: center; gap: 2px; padding: 0 2px 0 14px; height: 46px; border-radius: 999px; }
 .search > svg { width: 20px; height: 20px; color: var(--muted); flex: none; }
 .search input { flex: 1; border: 0; outline: 0; height: 100%; background: none; font-size: 16px; padding: 0 8px; }
 .icon { width: 44px; padding: 0; border: 0; background: none; display: grid; place-items: center; }
 .icon svg { width: 22px; height: 22px; }
-.chips { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; padding: 0 0 2px; width: fit-content; max-width: 100%; }
+.chips { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; padding: 0 0 2px; }
 .chips::-webkit-scrollbar { display: none; }
 .chip { flex: none; display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 0 10px; border-radius: 999px; white-space: nowrap; border: 1px solid var(--border); background: rgb(255 255 255 / .94); font-size: 13px; }
-.is-list .top { max-width: none; padding-bottom: 6px; background: var(--surface); pointer-events: auto; }
-.is-list .top > * { width: 100%; max-width: 720px; margin: 0 auto; }
+.is-list .top { padding-bottom: 6px; background: var(--surface); pointer-events: auto; }
+.is-list :is(.search, .chips) { max-width: 720px; margin-left: max(0px, (100% - 720px) / 2); }
 .chip i { width: 10px; height: 10px; border-radius: 50%; }
 .chip b { color: var(--muted); font-weight: 500; }
 .chip[aria-pressed=true] { background: var(--primary); color: #fff; }
@@ -60,23 +63,28 @@ svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; 
 .user .link.danger { color: #C62823; }
 
 /* Низ: переключатель и добавление */
-.dock { position: absolute; left: 50%; transform: translateX(-50%); bottom: max(16px, env(safe-area-inset-bottom)); z-index: 10; display: flex; gap: 4px; padding: 4px; border-radius: 16px; }
+.dock { width: max-content; position: absolute; left: 50%; transform: translateX(-50%); bottom: max(16px, env(safe-area-inset-bottom)); z-index: 10; display: flex; gap: 4px; padding: 4px; border-radius: 16px; }
 .dock button { border: 0; border-radius: 12px; white-space: nowrap; }
-.dock button[aria-pressed=true] { background: var(--surface); font-weight: 700; }
-.dock .add { background: var(--primary); color: #fff; font-weight: 700; }
+/* Подложка текущей вкладки одна на обе и переезжает; колонки равные, поэтому сдвиг ровно на свою ширину */
+.tabs { flex: none; position: relative; display: grid; grid-template-columns: 1fr 1fr; }
+.tabs::before { content: ""; position: absolute; inset: 0 50% 0 0; border-radius: 12px; background: var(--surface); transition: translate .3s var(--ease); }
+.tabs.second::before { translate: 100%; }
+.tabs button { position: relative; background: none; font-weight: 600; color: var(--muted); }
+.tabs button[aria-pressed=true] { color: var(--text); }
+.dock .add { min-width: 104px; background: var(--primary); color: #fff; font-weight: 700; }
 .dock .add.on { background: #E5322D; }
 .hint, .toast { position: absolute; left: 50%; transform: translateX(-50%); z-index: 11; padding: 10px 16px; border-radius: 12px; font-size: 14px; max-width: calc(100% - 24px); text-align: center; }
 .hint { bottom: 84px; background: var(--primary); color: #fff; }
-.toast { bottom: 84px; background: #111827; color: #fff; }
-/* Открытая карточка закрывает низ экрана: сообщение показываем сверху */
-.app:has(.sheet) .toast { bottom: auto; top: calc(max(10px, env(safe-area-inset-top)) + 96px); z-index: 30; }
+/* Сообщение сверху: низ экрана закрывает открытая карточка */
+.toast { background: #111827; color: #fff; top: calc(max(10px, env(safe-area-inset-top)) + 96px); z-index: 30; width: max-content; }
+.toast .link { color: #A9C1FF; margin: -10px -6px -10px 8px; padding: 10px 6px; }
 
 /* Список */
 .list { position: absolute; inset: 0; z-index: 5; background: var(--surface); overflow: auto; padding: 0 12px 96px; top: calc(max(10px, env(safe-area-inset-top)) + 132px); }
 .list-in { max-width: 720px; margin: 0 auto; }
 .list h2 { font-size: 13px; font-weight: 700; color: var(--muted); margin: 18px 4px 8px; display: flex; justify-content: space-between; }
 .item { display: flex; gap: 12px; align-items: flex-start; width: 100%; text-align: left; border: 0; border-radius: 12px; padding: 12px 14px; margin-bottom: 6px; height: auto; }
-.item > i { width: 12px; height: 12px; border-radius: 50%; margin-top: 5px; flex: none; }
+.item > i { transition: background-color .2s; width: 12px; height: 12px; border-radius: 50%; margin-top: 5px; flex: none; }
 .item b { display: block; font-weight: 500; }
 .item small { display: block; color: var(--muted); font-size: 13px; font-weight: 400; }
 .item .note { color: var(--text); margin-top: 2px; }
@@ -104,6 +112,18 @@ fieldset:disabled .status button:not([aria-pressed=true]) { opacity: .45; }
 .act { display: flex; gap: 8px; margin-top: 14px; flex-wrap: wrap; }
 .primary { flex: 1; background: var(--primary); color: #fff; border-color: var(--primary); font-weight: 700; }
 .danger { color: #E5322D; }
+/* Окно подтверждения */
+.confirm { width: min(400px, calc(100% - 32px)); border: 0; border-radius: 20px; padding: 0; color: var(--text); background: var(--bg); box-shadow: var(--shadow); }
+.confirm form { padding: 20px; }
+.confirm h2 { margin: 0; font-size: 20px; line-height: 1.25; overflow-wrap: anywhere; }
+.confirm p { margin: 8px 0 0; color: var(--muted); font-size: 15px; }
+.confirm .row2 { margin-top: 20px; }
+.confirm .stop { background: #C62823; border-color: #C62823; }
+.confirm::backdrop { background: rgb(17 24 39 / .45); }
+.confirm, .confirm::backdrop { opacity: 0; transition: opacity .2s, translate .2s var(--ease), overlay .2s allow-discrete, display .2s allow-discrete; }
+.confirm { translate: 0 12px; }
+.confirm[open], .confirm[open]::backdrop { opacity: 1; translate: 0; }
+@starting-style { .confirm[open], .confirm[open]::backdrop { opacity: 0; } .confirm[open] { translate: 0 12px; } }
 .ro { font-size: 13px; color: var(--muted); margin: 10px 0 0; }
 @media (min-width: 900px) {
   .sheet-wrap:not(.modal) { left: auto; right: 12px; top: 12px; bottom: auto; width: 400px; }
@@ -118,9 +138,26 @@ fieldset:disabled .status button:not([aria-pressed=true]) { opacity: .45; }
 .locate.wait { color: #1A73E8; }
 .locate.wait .dot { animation: blink 1s infinite alternate; }
 .locate.on { color: #1A73E8; }
+/* Появление и уход. translate, а не transform: им уже отцентрованы сообщения */
+.presence { display: contents; }
+.presence > * { animation: fade .22s var(--ease); }
+.presence > .sheet-wrap:not(.modal) { animation: none; }
+.sheet { animation: rise .28s var(--ease); }
+.presence > .list { animation-name: slide; }
+.presence > :is(.toast, .hint) { animation-name: rise; }
+.out > * { animation: vanish .2s ease-in forwards; }
+.out .sheet, .out > :is(.toast, .hint) { animation: sink .2s ease-in forwards; }
+.out > .list { animation: leave .2s ease-in forwards; }
+.map { animation: fade .3s; }
+@keyframes fade { from { opacity: 0; } }
+@keyframes vanish { to { opacity: 0; } }
+@keyframes rise { from { opacity: 0; translate: 0 24px; } }
+@keyframes sink { to { opacity: 0; translate: 0 24px; } }
+@keyframes slide { from { opacity: 0; translate: 32px; } }
+@keyframes leave { to { opacity: 0; translate: 32px; } }
 @keyframes blink { to { opacity: .15; } }
 @media (max-width: 700px) { .locate { bottom: calc(max(16px, env(safe-area-inset-bottom)) + 112px); } .map .maplibregl-ctrl-bottom-right { bottom: calc(max(16px, env(safe-area-inset-bottom)) + 60px); } }
 .steps { margin: 0; padding-left: 22px; display: grid; gap: 8px; }
 .menu h3 { margin: 4px 0 -4px; font-size: 15px; }
 .maplibregl-ctrl-attrib { font-size: 11px; }
-@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+@media (prefers-reduced-motion: reduce) { *, ::before, ::after, ::backdrop { transition: none !important; animation: none !important; } }

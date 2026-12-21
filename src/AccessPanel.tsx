@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { declineAccess, setAccess, type Rights, type User } from './backend'
+import { confirmBox } from './confirm'
 import { errText, fmt } from './util'
 
 const RIGHTS: { key: keyof Rights; name: string }[] = [
@@ -23,8 +24,14 @@ export function AccessPanel({ users, error, refresh, onClose, say }: {
   }
   const title = (u: User) => u.name || u.email
   const give = (u: User, r: Rights, done: string) => act(u, () => setAccess(u.user_id, r), done)
-  function revoke(u: User) {
-    if (confirm(`Забрать все права у «${title(u)}»? Человек сможет только смотреть карту.`)) give(u, NONE, `${title(u)}: теперь зритель`)
+  async function decline(u: User) {
+    if (await confirmBox({ title: `Отклонить запрос «${title(u)}»?`, text: 'Человек останется зрителем. Права можно будет выдать позже.', yes: 'Отклонить', danger: true })) act(u, () => declineAccess(u.user_id), 'Запрос отклонён')
+  }
+  async function promote(u: User) {
+    if (await confirmBox({ title: `Сделать «${title(u)}» редактором?`, text: 'Человек сможет менять статусы, точки, контакты и заметки.', yes: 'Сделать' })) give(u, ALL, `${title(u)}: теперь редактор`)
+  }
+  async function revoke(u: User) {
+    if (await confirmBox({ title: `Забрать все права у «${title(u)}»?`, text: 'Человек сможет только смотреть карту.', yes: 'Забрать', danger: true })) give(u, NONE, `${title(u)}: теперь зритель`)
   }
   const head = (u: User, extra = '') => <div className="uname"><b>{title(u)}</b><small>{u.name && u.email}{extra}</small></div>
 
@@ -48,7 +55,7 @@ export function AccessPanel({ users, error, refresh, onClose, say }: {
               {head(u, u.asked_at ? ' · ' + fmt(Date.parse(u.asked_at)) : '')}
               <div className="row2">
                 <button className="primary" disabled={!!busy} onClick={() => give(u, ALL, `${title(u)}: теперь редактор`)}>Принять</button>
-                <button disabled={!!busy} onClick={() => act(u, () => declineAccess(u.user_id), 'Запрос отклонён')}>Отклонить</button>
+                <button disabled={!!busy} onClick={() => decline(u)}>Отклонить</button>
               </div>
             </div>
           ))}
@@ -73,7 +80,7 @@ export function AccessPanel({ users, error, refresh, onClose, say }: {
           {viewers.map(u => (
             <div className="user line" key={u.user_id}>
               {head(u, u.state === 'declined' ? ' · запрос отклонён' : '')}
-              <button disabled={!!busy} onClick={() => give(u, ALL, `${title(u)}: теперь редактор`)}>Сделать редактором</button>
+              <button disabled={!!busy} onClick={() => promote(u)}>Сделать редактором</button>
             </div>
           ))}
         </>}
