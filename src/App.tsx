@@ -4,16 +4,13 @@ import { MapView } from './MapView'
 import { areaOf } from './geo'
 import { AccessPanel } from './AccessPanel'
 import { VIEWER, cloud, googleEnabled, listUsers, loadAccess, loadState, loginError, onSession, removeMark, requestAccess, saveMark, signIn, signInGoogle, signOut, type Access, type State, type User } from './backend'
-import { KINDS, STATUSES, type Kind, type Mark, type Place, type Status } from './types'
+import { KINDS, KIND_NAMES, STATUSES, type Kind, type Mark, type Place, type Status } from './types'
 import { errText, fmt } from './util'
 
 type Draft = { place: Place; mark: Mark; isNew: boolean }
 const toggle = <T,>(a: T[], v: T) => (a.includes(v) ? a.filter(x => x !== v) : [...a, v])
 const sameText = (a?: Mark, b?: Mark) => (a?.note ?? '') === (b?.note ?? '') && (a?.contact ?? '') === (b?.contact ?? '')
 const samePlace = (a?: Place, b?: Place) => a?.name === b?.name && a?.addr === b?.addr && a?.kind === b?.kind
-
-/** Больше строк за раз список не показывает, чтобы телефон не тормозил */
-const LIMIT = 700
 
 export default function App() {
   const [osm, setOsm] = useState<Place[]>([])
@@ -24,7 +21,7 @@ export default function App() {
   const [statusF, setStatusF] = useState<Status[]>([])
   const [kindF, setKindF] = useState<Kind[]>([...KINDS])
   const [q, setQ] = useState('')
-  const [listKind, setListKind] = useState<Kind | null>(null)
+  const [kindSel, setKindSel] = useState<Kind | null>(null)
   const [pending, setPending] = useState<string[]>([])
   const [adding, setAdding] = useState(false)
   const [draft, setDraft] = useState<Draft | null>(null)
@@ -116,14 +113,16 @@ export default function App() {
       (!t || [p.name, p.addr, p.area, st.marks[p.id]?.note, st.marks[p.id]?.contact].join(' ').toLowerCase().includes(t)))
   }, [all, statusF, q, st.marks, statusOf])
   const shown = useMemo(() => found.filter(p => kindF.includes(p.kind)), [found, kindF])
-  const listAll = q.trim() !== '' || statusF.length > 0
+  const kinds = useMemo(() => KINDS.filter(k => k !== 'Точка' || all.some(p => p.kind === k)), [all])
+  // Удалили последнюю свою точку: её фильтра больше нет, показываем всё
+  const listKind = kindSel && kinds.includes(kindSel) ? kindSel : null
   const listed = useMemo(() => found
-    .filter(p => (listKind ? p.kind === listKind : listAll || p.kind !== 'Дом' || st.marks[p.id]))
+    .filter(p => !listKind || p.kind === listKind)
     .sort((a, b) => statusOf(b) - statusOf(a) || a.name.localeCompare(b.name, 'ru', { numeric: true }) || a.addr.localeCompare(b.addr, 'ru', { numeric: true })),
-  [found, listKind, listAll, st.marks, statusOf])
+  [found, listKind, statusOf])
   const byArea = useMemo(() => {
     const g: Record<string, Place[]> = {}
-    for (const p of listed.slice(0, LIMIT)) (g[p.area] ??= []).push(p)
+    for (const p of listed) (g[p.area] ??= []).push(p)
     return Object.entries(g).sort(([a], [b]) => a.localeCompare(b, 'ru'))
   }, [listed])
   const counts = useMemo(() => STATUSES.map((_, i) => all.filter(p => statusOf(p) === i).length), [all, statusOf])
@@ -147,7 +146,7 @@ export default function App() {
   }
   function addAt(lat: number, lon: number) {
     setAdding(false)
-    setDraft({ place: { id: 'c' + Date.now().toString(36), name: '', kind: 'ЖК', lat, lon, addr: '', area: areaOf(lat, lon) ?? 'Вне района', custom: true }, mark: { s: 0, at: 0 }, isNew: true })
+    setDraft({ place: { id: 'c' + Date.now().toString(36), name: '', kind: 'Точка', lat, lon, addr: '', area: areaOf(lat, lon) ?? 'Вне района', custom: true }, mark: { s: 0, at: 0 }, isNew: true })
   }
   /** Показывает правку сразу, отправляет на сервер, при ошибке возвращает как было */
   async function commit(id: string, change: (s: State) => State, send: (next: State) => Promise<void>) {
@@ -244,7 +243,7 @@ export default function App() {
       <div className="top">
         <div className="card search">
           <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></svg>
-          <input type="search" placeholder="Улица, дом, ЖК, заметка" value={q} onChange={e => setQ(e.target.value)} aria-label="Поиск" />
+          <input type="search" placeholder="ЖК, УК, своя точка" value={q} onChange={e => setQ(e.target.value)} aria-label="Поиск" />
           <button className="icon" aria-label={asked ? `Меню, запросов на доступ: ${asked}` : 'Меню'} aria-expanded={menu} onClick={() => setMenu(!menu)}>
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" /></svg>
             {asked > 0 && <em className="badge">{asked}</em>}
@@ -259,9 +258,9 @@ export default function App() {
         </div>
         {view === 'list' && (
           <div className="chips" role="group" aria-label="Тип объекта">
-            {[null, ...KINDS].map(k => (
-              <button key={k ?? 'all'} className="chip" aria-pressed={listKind === k} onClick={() => setListKind(k)}>
-                {k === null ? 'Все' : k === 'Дом' ? 'Дома' : k}{k && <b>{found.filter(p => p.kind === k).length}</b>}
+            {[null, ...kinds].map(k => (
+              <button key={k ?? 'all'} className="chip" aria-pressed={listKind === k} onClick={() => setKindSel(k)}>
+                {k === null ? 'Все' : KIND_NAMES[k]}{k && <b>{found.filter(p => p.kind === k).length}</b>}
               </button>
             ))}
           </div>
@@ -271,8 +270,6 @@ export default function App() {
       {view === 'list' && (
         <section className="list">
           <div className="list-in">
-            {!listAll && !listKind && <p className="tip">Здесь ЖК, УК, ПВЗ и дома с отметками. Чтобы найти любой дом, введите улицу в поиске или выберите «Дома».</p>}
-            {listed.length > LIMIT && <p className="tip">Показаны первые {LIMIT} из {listed.length}. Уточните поиск.</p>}
             {!listed.length && <p className="empty">{all.length ? 'Ничего не найдено' : 'Объекты ещё не загружены'}</p>}
             {byArea.map(([area, ps]) => (
               <div key={area}>
@@ -284,7 +281,7 @@ export default function App() {
                       <i style={{ background: STATUSES[statusOf(p)].color }} />
                       <span>
                         <b>{p.name}</b>
-                        <small>{p.kind === 'Дом' ? 'Жилой дом' : p.kind}{p.addr && ' · ' + p.addr}{m?.at ? ' · ' + fmt(m.at) : ''}</small>
+                        <small>{p.kind}{p.addr && ' · ' + p.addr}{m?.at ? ' · ' + fmt(m.at) : ''}</small>
                         {m?.note && <small className="note">{m.note}</small>}
                       </span>
                     </button>
@@ -309,8 +306,8 @@ export default function App() {
             <div className="grip" />
             <div className="head"><h2>Настройки</h2><button type="button" className="icon" aria-label="Закрыть" onClick={() => setMenu(false)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg></button></div>
             <p className="label">Показывать на карте</p>
-            <div className="kinds">{KINDS.map(k => (
-              <button key={k} className="chip" aria-pressed={kindF.includes(k)} onClick={() => setKindF(f => toggle(f, k))}>{k}</button>
+            <div className="kinds">{kinds.map(k => (
+              <button key={k} className="chip" aria-pressed={kindF.includes(k)} onClick={() => setKindF(f => toggle(f, k))}>{KIND_NAMES[k]}</button>
             ))}</div>
             {cloud && (session
               ? <div className="login">
@@ -357,7 +354,7 @@ export default function App() {
             </div>
             <fieldset disabled={!canEdit}>
               {d.place.custom && <>
-                <label>Название<input value={d.place.name} autoFocus={d.isNew} disabled={!access.points} onChange={e => setPlace({ name: e.target.value })} placeholder="ЖК «…», УК «…», ПВЗ Ozon" /></label>
+                <label>Название<input value={d.place.name} autoFocus={d.isNew} disabled={!access.points} onChange={e => setPlace({ name: e.target.value })} placeholder="Доска у дома 5, ЖК «…», УК «…»" /></label>
                 <div className="row2">
                   <label>Тип<select value={d.place.kind} disabled={!access.points} onChange={e => setPlace({ kind: e.target.value as Kind })}>{KINDS.map(k => <option key={k}>{k}</option>)}</select></label>
                   <label>Адрес<input value={d.place.addr} disabled={!access.points} onChange={e => setPlace({ addr: e.target.value })} /></label>

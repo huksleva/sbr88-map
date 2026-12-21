@@ -1,10 +1,12 @@
 import type * as GeoJSON from "geojson"
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import * as maplibregl from 'maplibre-gl'
 import type { GeoJSONSource, Map, MapMouseEvent } from 'maplibre-gl'
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import { AREAS, BOUNDS } from './geo'
+import { LocateHelp } from './LocateHelp'
+import { locator, type LocateFail, type LocateState } from './locate'
 import { STATUSES, type Place, type Status } from './types'
 
 // Vite кладёт воркер MapLibre отдельным файлом, указываем его явно
@@ -43,6 +45,9 @@ interface Props {
 export function MapView({ places, statusOf, selected, adding, onSelect, onAdd, flyTo, say }: Props) {
   const box = useRef<HTMLDivElement>(null)
   const map = useRef<Map | null>(null)
+  const loc = useRef<ReturnType<typeof locator> | null>(null)
+  const [locState, setLocState] = useState<LocateState>('off')
+  const [help, setHelp] = useState<'site' | 'system' | null>(null)
   const cb = useRef({ onSelect, onAdd, adding, say })
   cb.current = { onSelect, onAdd, adding, say }
 
@@ -55,7 +60,6 @@ export function MapView({ places, statusOf, selected, adding, onSelect, onAdd, f
       maxBounds: [w - 0.35, s - 0.3, e + 0.35, n + 0.3],
       minZoom: 8, maxZoom: 19,
       attributionControl: { compact: true, customAttribution: '© участники OpenStreetMap' },
-      locale: { 'GeolocateControl.FindMyLocation': 'Моё местоположение', 'GeolocateControl.LocationNotAvailable': 'Местоположение недоступно' },
       dragRotate: false, pitchWithRotate: false,
       style: {
         version: 8,
@@ -64,9 +68,10 @@ export function MapView({ places, statusOf, selected, adding, onSelect, onAdd, f
           areas: { type: 'geojson', data: AREAS_GJ },
           base: { type: 'geojson', data: empty },
           buildings: { type: 'geojson', data: empty },
-          places: { type: 'geojson', data: empty, promoteId: 'id', cluster: true, clusterMaxZoom: 14, clusterRadius: 44,
+          places: { type: 'geojson', data: empty, promoteId: 'id', cluster: true, clusterMaxZoom: 11, clusterRadius: 30,
             clusterProperties: { done: ['+', ['case', ['==', ['get', 's'], 3], 1, 0]], work: ['+', ['case', ['in', ['get', 's'], ['literal', [1, 2]]], 1, 0]] } },
           zk: { type: 'geojson', data: empty, promoteId: 'id' },
+          me: { type: 'geojson', data: empty },
         },
         layers: [
           { id: 'bg', type: 'background', paint: { 'background-color': '#FFFFFF' } },
@@ -82,6 +87,9 @@ export function MapView({ places, statusOf, selected, adding, onSelect, onAdd, f
           { id: 'zk-line', type: 'line', source: 'zk',
             paint: { 'line-color': ['match', ['coalesce', ['feature-state', 's'], 0], 1, STATUSES[1].color, 2, STATUSES[2].color, 3, STATUSES[3].color, C.accent], 'line-width': ['interpolate', ['linear'], ['zoom'], 10, 0.8, 16, 2], 'line-opacity': 0.7 } },
           { id: 'buildings', type: 'fill', source: 'buildings', minzoom: 12, paint: { 'fill-color': C.building, 'fill-outline-color': C.bOutline } },
+          { id: 'house-label', type: 'symbol', source: 'buildings', minzoom: 16, filter: ['has', 'n'],
+            layout: { 'text-field': ['get', 'n'], 'text-font': ['Noto Sans Regular'], 'text-size': 11 },
+            paint: { 'text-color': C.label, 'text-halo-color': '#fff', 'text-halo-width': 1 } },
           { id: 'area-line', type: 'line', source: 'areas', paint: { 'line-color': C.outline, 'line-width': 1.2 } },
           { id: 'road-label', type: 'symbol', source: 'base', minzoom: 14.5, filter: ['all', ['==', ['get', 'k'], 'road'], ['!=', ['get', 'n'], '']],
             layout: { 'symbol-placement': 'line', 'text-field': ['get', 'n'], 'text-font': ['Noto Sans Regular'], 'text-size': 11 },
@@ -103,26 +111,29 @@ export function MapView({ places, statusOf, selected, adding, onSelect, onAdd, f
             paint: { 'circle-radius': 16, 'circle-color': C.accent, 'circle-opacity': 0.18 } },
           { id: 'place', type: 'circle', source: 'places', filter: ['!', ['has', 'point_count']],
             paint: {
-              'circle-radius': ['interpolate', ['linear'], ['zoom'], 12, ['match', ['get', 'kind'], 'Дом', 4, 5], 17, ['match', ['get', 'kind'], 'Дом', 8, 10]],
+              'circle-radius': ['interpolate', ['linear'], ['zoom'], 11, 6, 17, 10],
               'circle-color': ['match', ['get', 's'], 1, STATUSES[1].color, 2, STATUSES[2].color, 3, STATUSES[3].color, STATUSES[0].color],
               'circle-stroke-color': ['case', ['==', ['get', 'sel'], 1], C.accent, '#FFFFFF'],
               'circle-stroke-width': ['case', ['==', ['get', 'sel'], 1], 3, 2],
             } },
-          { id: 'place-label', type: 'symbol', source: 'places', minzoom: 15.5, filter: ['!', ['has', 'point_count']],
+          { id: 'place-label', type: 'symbol', source: 'places', minzoom: 12.5, filter: ['!', ['has', 'point_count']],
             layout: { 'text-field': ['get', 'name'], 'text-font': ['Noto Sans Regular'], 'text-size': 11, 'text-offset': [0, 1.1], 'text-anchor': 'top', 'text-max-width': 9, 'text-optional': true },
             paint: { 'text-color': '#111827', 'text-halo-color': '#fff', 'text-halo-width': 1.5 } },
+          { id: 'me-area', type: 'fill', source: 'me', filter: ['==', ['geometry-type'], 'Polygon'], paint: { 'fill-color': '#1A73E8', 'fill-opacity': 0.14 } },
+          { id: 'me', type: 'circle', source: 'me', filter: ['==', ['geometry-type'], 'Point'],
+            paint: { 'circle-radius': 8, 'circle-color': '#1A73E8', 'circle-stroke-color': '#fff', 'circle-stroke-width': 3 } },
         ],
       },
     })
     map.current = m
-    // Где я: координаты остаются в браузере, на сервер не уходят
-    const geo = new maplibregl.GeolocateControl({
-      positionOptions: { enableHighAccuracy: true, timeout: 15_000 },
-      fitBoundsOptions: { maxZoom: 16.5 }, trackUserLocation: true,
+    loc.current = locator(m, setLocState, (f: LocateFail) => {
+      if (f === 'site' || f === 'system') setHelp(f)
+      else cb.current.say({
+        dismissed: 'Доступ не выдан. Нажмите кнопку ещё раз и выберите «Разрешить»',
+        signal: 'Не удалось определить местоположение, попробуйте ещё раз',
+        far: 'Вы далеко от Приморского района',
+      }[f])
     })
-    m.addControl(geo, 'bottom-right')
-    geo.on('error', e => cb.current.say(e.code === 1 ? 'Разрешите доступ к местоположению в настройках браузера' : 'Не удалось определить местоположение'))
-    geo.on('outofmaxbounds', () => cb.current.say('Вы далеко от Приморского района'))
     const load = (src: string, file: string) => fetch(DATA + file).then(r => (r.ok ? r.json() : empty)).then(d => (m.getSource(src) as GeoJSONSource | undefined)?.setData(d)).catch(() => {})
     m.on('load', () => {
       load('zk', 'zk.json')
@@ -142,7 +153,7 @@ export function MapView({ places, statusOf, selected, adding, onSelect, onAdd, f
       else cb.current.onSelect(null)
     })
     for (const l of ['place', 'cluster']) { m.on('mouseenter', l, () => (m.getCanvas().style.cursor = 'pointer')); m.on('mouseleave', l, () => (m.getCanvas().style.cursor = '')) }
-    return () => { m.remove(); map.current = null }
+    return () => { loc.current?.stop(); m.remove(); map.current = null }
   }, [])
 
   // Точки и их статусы
@@ -167,5 +178,12 @@ export function MapView({ places, statusOf, selected, adding, onSelect, onAdd, f
   useEffect(() => { if (flyTo) map.current?.flyTo({ center: [flyTo[1], flyTo[0]], zoom: 16.5, duration: 600 }) }, [flyTo])
   useEffect(() => { const c = map.current?.getCanvas(); if (c) c.style.cursor = adding ? 'crosshair' : '' }, [adding])
 
-  return <div className="map"><div ref={box} style={{ position: "absolute", inset: 0 }} /></div>
+  const name = { off: 'Моё местоположение', wait: 'Ищу вас, нажмите, чтобы отменить', on: 'Вернуться к моему местоположению' }[locState]
+  return <>
+    <div className="map"><div ref={box} style={{ position: "absolute", inset: 0 }} /></div>
+    <button className={'locate card ' + locState} aria-label={name} title={name} onClick={() => loc.current?.press()}>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="7" /><circle className="dot" cx="12" cy="12" r="3" /><path d="M12 2v3M12 19v3M2 12h3M19 12h3" /></svg>
+    </button>
+    {help && <LocateHelp why={help} onClose={() => setHelp(null)} onRetry={() => { setHelp(null); loc.current?.press() }} />}
+  </>
 }

@@ -111,8 +111,14 @@ fieldset:disabled .status button:not([aria-pressed=true]) { opacity: .45; }
   .sheet-wrap.modal .sheet { border-radius: 20px; }
 }
 /* «Моё местоположение»: над нижней панелью, под палец */
-.map .maplibregl-ctrl-bottom-right .maplibregl-ctrl-group { margin: 0 12px 12px; border-radius: 14px; box-shadow: var(--shadow); }
-.map .maplibregl-ctrl-group button.maplibregl-ctrl-geolocate { width: 48px; height: 48px; min-height: 48px; border: 0; border-radius: 14px; }
-@media (max-width: 700px) { .map .maplibregl-ctrl-bottom-right { bottom: calc(max(16px, env(safe-area-inset-bottom)) + 68px); } }
+.locate { position: absolute; right: 12px; bottom: 44px; z-index: 4; width: 48px; height: 48px; padding: 0; border: 0; display: grid; place-items: center; }
+.locate svg { width: 24px; height: 24px; }
+.locate .dot { fill: currentColor; stroke: none; }
+.locate.wait { color: #1A73E8; }
+.locate.wait .dot { animation: blink 1s infinite alternate; }
+.locate.on { color: #1A73E8; }
+@keyframes blink { to { opacity: .15; } }
+@media (max-width: 700px) { .locate { bottom: calc(max(16px, env(safe-area-inset-bottom)) + 112px); } .map .maplibregl-ctrl-bottom-right { bottom: calc(max(16px, env(safe-area-inset-bottom)) + 60px); } }
+.steps { margin: 0; padding-left: 22px; display: grid; gap: 8px; }
 .maplibregl-ctrl-attrib { font-size: 11px; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
