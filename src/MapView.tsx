@@ -17,6 +17,7 @@ const C = {
   land: '#F1F3F6', outline: '#B8BEC9', water: '#D4E4F4', green: '#DCEBD5',
   road: '#FFFFFF', casing: '#D5D9E0', building: '#FFFFFF', bOutline: '#CDD2DB', label: '#6B7280', accent: '#1F3C88',
 }
+const HOUSE_ZOOM = 15 // с этого приближения дома можно нажимать
 const DATA = import.meta.env.BASE_URL + 'data/'
 const empty = { type: 'FeatureCollection', features: [] } as GeoJSON.FeatureCollection
 
@@ -50,6 +51,7 @@ interface Props {
   adding: boolean
   onSelect: (id: string | null) => void
   onAdd: (lat: number, lon: number) => void
+  onHouse: (h: { id: string; addr: string; lat: number; lon: number }) => void
   flyTo: [number, number] | null
   say: (text: string) => void
 }
@@ -59,22 +61,23 @@ interface Props {
  * собственные слои из OpenStreetMap (public/data). Тайлы не нужны, камера ограничена районом.
  * Другой район = новая карта: App меняет key.
  */
-export function MapView({ district, shape, places, statusOf, selected, adding, onSelect, onAdd, flyTo, say }: Props) {
+export function MapView({ district, shape, places, statusOf, selected, adding, onSelect, onAdd, onHouse, flyTo, say }: Props) {
   const box = useRef<HTMLDivElement>(null)
   const map = useRef<Map | null>(null)
   const loc = useRef<ReturnType<typeof locator> | null>(null)
   const [locState, setLocState] = useState<LocateState>('off')
   const [help, setHelp] = useState<'denied' | 'system' | null>(null)
-  const cb = useRef({ onSelect, onAdd, adding, say, flyTo })
-  cb.current = { onSelect, onAdd, adding, say, flyTo }
+  const cb = useRef({ onSelect, onAdd, onHouse, adding, say, flyTo })
+  cb.current = { onSelect, onAdd, onHouse, adding, say, flyTo }
 
   useEffect(() => {
     const [[s, w], [n, e]] = boundsOf(shape)
+    const top = (document.querySelector<HTMLElement>('.top')?.offsetHeight ?? 84) + 16
     const areas = areasOf(shape)
     const m = new maplibregl.Map({
       container: box.current!,
       bounds: [w, s, e, n],
-      fitBoundsOptions: { padding: { top: 100, bottom: 80, left: 16, right: 16 } },
+      fitBoundsOptions: { padding: { top, bottom: 80, left: 16, right: 16 } },
       maxBounds: [w - 0.35, s - 0.3, e + 0.35, n + 0.3],
       minZoom: 8, maxZoom: 19,
       attributionControl: { compact: true, customAttribution: '© участники OpenStreetMap' },
@@ -87,7 +90,7 @@ export function MapView({ district, shape, places, statusOf, selected, adding, o
           outside: { type: 'geojson', data: outsideOf(shape) },
           names: { type: 'geojson', data: namesOf(shape) }, // отдельно от заливки: подписи ждут шрифт с чужого сервера, район ждать не должен
           base: { type: 'geojson', data: empty },
-          buildings: { type: 'geojson', data: empty },
+          buildings: { type: 'geojson', data: empty, promoteId: 'id' },
           places: { type: 'geojson', data: empty, promoteId: 'id', cluster: true, clusterMaxZoom: 11, clusterRadius: 30,
             clusterProperties: { done: ['+', ['case', ['==', ['get', 's'], 3], 1, 0]], work: ['+', ['case', ['in', ['get', 's'], ['literal', [1, 2]]], 1, 0]] } },
           zk: { type: 'geojson', data: empty, promoteId: 'id' },
@@ -106,7 +109,8 @@ export function MapView({ district, shape, places, statusOf, selected, adding, o
             paint: { 'fill-color': ['match', ['coalesce', ['feature-state', 's'], 0], 1, STATUSES[1].color, 2, STATUSES[2].color, 3, STATUSES[3].color, C.accent], 'fill-opacity': ['interpolate', ['linear'], ['zoom'], 10, 0.22, 16, 0.12] } },
           { id: 'zk-line', type: 'line', source: 'zk',
             paint: { 'line-color': ['match', ['coalesce', ['feature-state', 's'], 0], 1, STATUSES[1].color, 2, STATUSES[2].color, 3, STATUSES[3].color, C.accent], 'line-width': ['interpolate', ['linear'], ['zoom'], 10, 0.8, 16, 2], 'line-opacity': 0.7 } },
-          { id: 'buildings', type: 'fill', source: 'buildings', minzoom: 12, paint: { 'fill-color': C.building, 'fill-outline-color': C.bOutline } },
+          { id: 'buildings', type: 'fill', source: 'buildings', minzoom: 12, paint: { 'fill-color': ['match', ['coalesce', ['feature-state', 's'], 0], 1, '#FCE9AE', 2, '#F8C9C7', 3, '#BFE3CD', C.building], 'fill-outline-color': C.bOutline } },
+          { id: 'house-sel', type: 'line', source: 'buildings', minzoom: 12, paint: { 'line-color': C.accent, 'line-width': ['case', ['boolean', ['feature-state', 'sel'], false], 3, 0] } },
           { id: 'outside', type: 'fill', source: 'outside', paint: { 'fill-color': '#FFFFFF' } },
           { id: 'house-label', type: 'symbol', source: 'buildings', minzoom: 16, filter: ['has', 'n'],
             layout: { 'text-field': ['get', 'n'], 'text-font': ['Noto Sans Regular'], 'text-size': 11 },
@@ -166,7 +170,7 @@ export function MapView({ district, shape, places, statusOf, selected, adding, o
     m.on('load', () => {
       load('zk', 'zk.json').catch(() => {})
       // Пока карта грузилась, в списке могли выбрать объект: тогда камера уже летит к нему
-      if (!cb.current.flyTo) m.fitBounds([w, s, e, n], { padding: { top: 100, bottom: 80, left: 12, right: 12 }, animate: false })
+      if (!cb.current.flyTo) m.fitBounds([w, s, e, n], { padding: { top, bottom: 80, left: 12, right: 12 }, animate: false })
       load('base', 'base.json').catch(() => {})
       loadHouses()
       m.on('zoom', loadHouses); m.on('moveend', loadHouses)
@@ -178,8 +182,12 @@ export function MapView({ district, shape, places, statusOf, selected, adding, o
         src.getClusterExpansionZoom(cl.properties.cluster_id as number).then(z => m.easeTo({ center: (cl.geometry as GeoJSON.Point).coordinates as [number, number], zoom: z + 0.3 }))
         return
       }
-      const hit = m.queryRenderedFeatures(ev.point, { layers: ['place'] })[0] ?? m.queryRenderedFeatures(ev.point, { layers: ['zk-fill'] })[0]
-      if (hit && !cb.current.adding) { cb.current.onSelect(String(hit.properties.id)); return }
+      const hit = m.queryRenderedFeatures(ev.point, { layers: ['place'] }).at(0)
+      // Вблизи нажимают на дом, издалека на весь ЖК
+      const house = !hit && !cb.current.adding && m.getZoom() >= HOUSE_ZOOM && m.queryRenderedFeatures(ev.point, { layers: ['buildings'] }).find(f => f.properties.id)
+      if (house) { cb.current.onHouse({ id: String(house.properties.id), addr: String(house.properties.a ?? ''), lat: ev.lngLat.lat, lon: ev.lngLat.lng }); return }
+      const zone = hit ?? m.queryRenderedFeatures(ev.point, { layers: ['zk-fill'] })[0]
+      if (zone && !cb.current.adding) { cb.current.onSelect(String(zone.properties.id)); return }
       if (cb.current.adding) cb.current.onAdd(ev.lngLat.lat, ev.lngLat.lng)
       else cb.current.onSelect(null)
     })
@@ -204,6 +212,22 @@ export function MapView({ district, shape, places, statusOf, selected, adding, o
     }
     // Не isStyleLoaded(): он ложный и после load, пока догружаются данные, и тогда точки терялись
     if (m.getSource('places')) set(); else m.once('load', set)
+  }, [places, statusOf, selected])
+
+  // Отмеченные дома закрашены по статусу, открытый обведён
+  const houses = useRef<string[]>([])
+  useEffect(() => {
+    const m = map.current
+    if (!m) return
+    const set = () => {
+      if (!m.getSource('buildings')) return
+      for (const id of houses.current) m.removeFeatureState({ source: 'buildings', id })
+      const marked = places.filter(p => p.kind === 'Дом')
+      for (const p of marked) m.setFeatureState({ source: 'buildings', id: p.id }, { s: statusOf(p) })
+      if (selected) m.setFeatureState({ source: 'buildings', id: selected }, { sel: true })
+      houses.current = [...marked.map(p => p.id), ...(selected ? [selected] : [])]
+    }
+    if (m.getSource('buildings')) set(); else m.once('load', set)
   }, [places, statusOf, selected])
 
   useEffect(() => { if (flyTo) map.current?.flyTo({ center: [flyTo[1], flyTo[0]], zoom: 16.5, duration: 600 }) }, [flyTo])

@@ -1,6 +1,6 @@
 export type Status = 0 | 1 | 2 | 3
-/** ЖК и УК берутся из OpenStreetMap, «Точка» только своя */
-export type Kind = 'ЖК' | 'УК' | 'Точка'
+/** ЖК и УК берутся из OpenStreetMap, «Точка» только своя, «Дом» попадает в список, когда его отметили на карте */
+export type Kind = 'ЖК' | 'УК' | 'Дом' | 'Точка'
 
 /** Объект на карте: из OpenStreetMap или добавленный вручную */
 export interface Place {
@@ -12,7 +12,9 @@ export interface Place {
   addr: string
   area: string // муниципальный округ
   custom?: boolean
-  district?: string // только у своих точек: район, на карте которого точку поставили
+  district?: string // у своих точек и домов: район, на карте которого их отметили
+  tel?: string
+  web?: string
 }
 
 /** Отметка пользователя по объекту */
@@ -30,5 +32,5 @@ export const STATUSES: { name: string; color: string }[] = [
   { name: 'Расклеено', color: '#1f9d55' },
 ]
 
-export const KINDS: Kind[] = ['ЖК', 'УК', 'Точка']
-export const KIND_NAMES: Record<Kind, string> = { ЖК: 'ЖК', УК: 'УК', Точка: 'Свои точки' }
+export const KINDS: Kind[] = ['ЖК', 'УК', 'Дом', 'Точка']
+export const KIND_NAMES: Record<Kind, string> = { ЖК: 'ЖК', УК: 'УК', Дом: 'Дома', Точка: 'Свои точки' }

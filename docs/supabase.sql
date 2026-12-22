@@ -50,7 +50,7 @@ grant execute on function private.is_admin(), private.can(text) to authenticated
 create table if not exists public.marks (
   id    text primary key,           -- id объекта OSM (w123, n456) или своей точки (c…)
   s     smallint not null default 0 check (s between 0 and 3),
-  place jsonb,                      -- только у своих точек: название, тип, координаты
+  place jsonb,                      -- у своих точек и отмеченных домов: название, тип, координаты
   at    timestamptz not null default now()
 );
 alter table public.marks enable row level security;
@@ -81,6 +81,27 @@ create policy "notes access" on public.marks_private for all to authenticated
 revoke all on public.marks_private from anon, authenticated;
 grant select, insert, update, delete on public.marks_private to authenticated;
 
+-- ───── Кто последним менял отметку ─────
+create table if not exists private.authors (
+  mark_id text primary key,
+  user_id uuid not null references auth.users on delete cascade
+);
+revoke all on private.authors from public, anon, authenticated;
+create or replace function private.set_author() returns trigger
+language plpgsql security definer set search_path = '' as $$
+begin
+  if auth.uid() is not null then
+    insert into private.authors values (new.id, auth.uid()) on conflict (mark_id) do update set user_id = excluded.user_id;
+  end if;
+  return null;
+end $$;
+
+-- Дом с карты: его id из OSM, поэтому отмечать дома можно и без права на свои точки
+create or replace function private.is_house(id text, place jsonb) returns boolean
+language sql immutable set search_path = '' as $$
+  select coalesce(id ~ '^[wr][0-9]+$' and place ->> 'kind' = 'Дом', false);
+$$;
+
 -- Какое именно право нужно для правки строки marks
 create or replace function private.check_mark() returns trigger
 language plpgsql security definer set search_path = '' as $$
@@ -89,16 +110,17 @@ begin
   if tg_op = 'INSERT' then
     -- upsert существующей строки: её проверит ветка UPDATE
     if exists (select 1 from public.marks m where m.id = new.id) then return new; end if;
-    if new.place is not null and not private.can('points') then raise exception 'нет прав добавлять точки' using errcode = '42501'; end if;
+    if new.place is not null and not private.is_house(new.id, new.place) and not private.can('points') then raise exception 'нет прав добавлять точки' using errcode = '42501'; end if;
     if new.s <> 0 and not private.can('marks') then raise exception 'нет прав менять статусы' using errcode = '42501'; end if;
     return new;
   elsif tg_op = 'UPDATE' then
     if new.id <> old.id then raise exception 'id менять нельзя' using errcode = '42501'; end if;
-    if new.place is distinct from old.place and not private.can('points') then raise exception 'нет прав менять точки' using errcode = '42501'; end if;
+    if new.place is distinct from old.place and not private.can('points')
+      and not (private.is_house(old.id, old.place) and private.is_house(new.id, new.place)) then raise exception 'нет прав менять точки' using errcode = '42501'; end if;
     if new.s <> old.s and not private.can('marks') then raise exception 'нет прав менять статусы' using errcode = '42501'; end if;
     return new;
   end if;
-  if not private.can(case when old.place is null then 'marks' else 'points' end) then
+  if not private.can(case when old.place is null or private.is_house(old.id, old.place) then 'marks' else 'points' end) then
     raise exception 'нет прав на удаление' using errcode = '42501';
   end if;
   if not private.can('notes') and exists (
@@ -109,20 +131,47 @@ begin
 end $$;
 create or replace function private.drop_note() returns trigger
 language plpgsql security definer set search_path = '' as $$
-begin delete from public.marks_private where id = old.id; return null; end $$;
-revoke all on function private.check_mark(), private.drop_note() from public;
+begin
+  delete from public.marks_private where id = old.id;
+  delete from private.authors where mark_id = old.id;
+  return null;
+end $$;
+revoke all on function private.check_mark(), private.drop_note(), private.set_author(), private.is_house(text, jsonb) from public;
 drop trigger if exists check_mark on public.marks;
 create trigger check_mark before insert or update or delete on public.marks for each row execute function private.check_mark();
 drop trigger if exists drop_note on public.marks;
 create trigger drop_note after delete on public.marks for each row execute function private.drop_note();
+drop trigger if exists set_author on public.marks;
+create trigger set_author after insert or update on public.marks for each row execute function private.set_author();
+
+-- ───── Фото: видят и добавляют редакторы, файлы лежат в папке с id объекта ─────
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+  values ('photos', 'photos', false, 3145728, array['image/jpeg'])
+  on conflict (id) do update set public = false, file_size_limit = excluded.file_size_limit, allowed_mime_types = excluded.allowed_mime_types;
+drop policy if exists "photos read" on storage.objects;
+drop policy if exists "photos add" on storage.objects;
+drop policy if exists "photos delete" on storage.objects;
+create policy "photos read" on storage.objects for select to authenticated using (bucket_id = 'photos' and (select private.can('any')));
+create policy "photos add" on storage.objects for insert to authenticated
+  with check (bucket_id = 'photos' and name ~ '^[a-z0-9]+/[0-9]+[.]jpg$' and (select private.can('marks')));
+create policy "photos delete" on storage.objects for delete to authenticated using (bucket_id = 'photos' and (select private.can('marks')));
 
 -- ───── Что вызывает сайт ─────
 -- Мои права
 create or replace function public.my_access() returns jsonb
 language sql stable security definer set search_path = '' as $$
   select jsonb_build_object('admin', private.is_admin(), 'marks', private.can('marks'), 'points', private.can('points'),
-    'notes', private.can('notes'), 'state', (select state from private.access where user_id = auth.uid()));
+    'notes', private.can('notes'), 'photos', private.can('any'), 'state', (select state from private.access where user_id = auth.uid()));
 $$;
+
+-- Кто последним менял отметки: только редакторам, имена наружу не отдаются
+create or replace function public.mark_authors() returns table (id text, name text)
+language plpgsql stable security definer set search_path = '' as $$
+begin
+  if not private.can('any') then raise exception 'только для редакторов' using errcode = '42501'; end if;
+  return query select a.mark_id, coalesce(nullif(u.raw_user_meta_data ->> 'full_name', ''), nullif(u.raw_user_meta_data ->> 'name', ''), split_part(u.email::text, '@', 1))::text
+    from private.authors a join auth.users u on u.id = a.user_id;
+end $$;
 
 -- Запросить права. После отказа повторно попросить нельзя, но администратор может выдать права сам
 create or replace function public.request_access() returns void
@@ -172,9 +221,9 @@ begin
   update private.access set state = 'declined' where user_id = target and state = 'asked';
 end $$;
 
-revoke all on function public.my_access(), public.request_access(), public.list_users(),
+revoke all on function public.my_access(), public.mark_authors(), public.request_access(), public.list_users(),
   public.set_access(uuid, boolean, boolean, boolean), public.decline_access(uuid) from public, anon;
-grant execute on function public.my_access(), public.request_access(), public.list_users(),
+grant execute on function public.my_access(), public.mark_authors(), public.request_access(), public.list_users(),
   public.set_access(uuid, boolean, boolean, boolean), public.decline_access(uuid) to authenticated;
 
 commit;

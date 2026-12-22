@@ -74,7 +74,7 @@ export async function removeMark(next: State, id: string) {
 
 /** Функции, которые администратор включает каждому отдельно */
 export interface Rights { marks: boolean; points: boolean; notes: boolean }
-export interface Access extends Rights { admin: boolean; state: 'asked' | 'granted' | 'declined' | null }
+export interface Access extends Rights { admin: boolean; state: 'asked' | 'granted' | 'declined' | null; photos?: boolean /* нет, пока база не обновлена */ }
 export interface User extends Access { user_id: string; email: string; name: string; asked_at: string | null }
 
 export const VIEWER: Access = { admin: false, state: null, marks: false, points: false, notes: false }
@@ -89,6 +89,37 @@ export async function loadAccess(): Promise<Access> {
   if (error?.code === 'PGRST202') return session.user.email?.toLowerCase() === OWNER ? FULL : VIEWER // роли в базе ещё не заведены
   if (error) throw error
   return data as Access
+}
+
+/** Кто последним менял отметку. Не редактору или в необновлённой базе: пусто */
+export async function loadAuthors(): Promise<Record<string, string>> {
+  if (!sb) return {}
+  const { data, error } = await sb.rpc('mark_authors').abortSignal(limit())
+  return error ? {} : Object.fromEntries((data as { id: string; name: string }[]).map(a => [a.id, a.name]))
+}
+
+export interface Photo { path: string; url: string; at: number }
+/** Фото объекта, новые первыми. Ссылки временные: хранилище закрыто от посторонних */
+export async function listPhotos(id: string): Promise<Photo[]> {
+  if (!sb) return []
+  const box = sb.storage.from('photos')
+  const { data, error } = await box.list(id, { sortBy: { column: 'name', order: 'desc' } })
+  if (error) throw error
+  if (!data.length) return []
+  const paths = data.map(f => `${id}/${f.name}`)
+  const urls = await box.createSignedUrls(paths, 3600)
+  if (urls.error) throw urls.error
+  return urls.data.flatMap((u, i) => (u.signedUrl ? [{ path: paths[i], url: u.signedUrl, at: parseInt(data[i].name) }] : []))
+}
+export async function addPhoto(id: string, blob: Blob) {
+  const { error } = await sb!.storage.from('photos').upload(`${id}/${Date.now()}.jpg`, blob, { contentType: 'image/jpeg' })
+  if (error) throw error
+}
+export async function removePhoto(...paths: string[]) {
+  if (!sb || !paths.length) return
+  const { data, error } = await sb.storage.from('photos').remove(paths)
+  if (error) throw error
+  if (!data.length) throw new Error('нет прав на удаление')
 }
 
 async function call(fn: string, args?: Record<string, unknown>) {

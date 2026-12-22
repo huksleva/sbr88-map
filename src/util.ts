@@ -7,3 +7,7 @@ export const errText = (e: unknown) => {
   return m
 }
 export const fmt = (t: number) => new Date(t).toLocaleString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
+
+/** Расстояние в метрах, для пары километров по городу точности хватает */
+export const meters = ([a, b]: [number, number], [c, d]: [number, number]) => Math.hypot((c - a) * 111_320, (d - b) * 111_320 * Math.cos((a * Math.PI) / 180))
+export const fmtMeters = (m: number) => (m < 950 ? `${Math.max(10, Math.round(m / 10) * 10)} м` : `${(m / 1000).toLocaleString('ru-RU', { maximumFractionDigits: m < 9950 ? 1 : 0 })} км`)

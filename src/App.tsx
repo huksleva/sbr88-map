@@ -3,10 +3,13 @@ import type { Session } from '@supabase/supabase-js'
 import { DISTRICTS, HOME, areaOf, firstDistrict, loadShape, rememberDistrict, type Shape } from './geo'
 import { AccessPanel } from './AccessPanel'
 import { ConfirmHost, confirmBox } from './confirm'
+import { DistrictPicker, Summary } from './Districts'
+import { Photos } from './Photos'
 import { Presence } from './Presence'
-import { VIEWER, cloud, googleEnabled, listUsers, loadAccess, loadState, loginError, onSession, removeMark, requestAccess, saveMark, signIn, signInGoogle, signOut, type Access, type State, type User } from './backend'
+import { countByDistrict, daysSince, isBlankHouse, isOverdue } from './stats'
+import { VIEWER, cloud, listPhotos, loadAuthors, removePhoto, googleEnabled, listUsers, loadAccess, loadState, loginError, onSession, removeMark, requestAccess, saveMark, signIn, signInGoogle, signOut, type Access, type State, type User } from './backend'
 import { KINDS, KIND_NAMES, STATUSES, type Kind, type Mark, type Place, type Status } from './types'
-import { errText, fmt } from './util'
+import { errText, fmt, fmtMeters, meters } from './util'
 
 /** Карта тяжёлая: сначала показываем поиск и кнопки, её код грузим после первой отрисовки */
 const MapView = lazy(async () => {
@@ -38,6 +41,12 @@ export default function App() {
   const [adding, setAdding] = useState(false)
   const [draft, setDraft] = useState<Draft | null>(null)
   const [fly, setFly] = useState<[number, number] | null>(null)
+  const [late, setLate] = useState(false) // только те, кому пора напомнить
+  const [me, setMe] = useState<[number, number] | null>(null) // задано = список по расстоянию
+  const [seeking, setSeeking] = useState(false)
+  const [index, setIndex] = useState<Record<string, string[]> | null>(null)
+  const [summary, setSummary] = useState(false)
+  const [authors, setAuthors] = useState<Record<string, string>>({})
   const [menu, setMenu] = useState(false)
   const [toast, setToast] = useState<{ text: string; undo?: () => void } | null>(null)
   const [email, setEmail] = useState('')
@@ -48,6 +57,7 @@ export default function App() {
   const [users, setUsers] = useState<User[] | null>(null)
   const [usersErr, setUsersErr] = useState('')
   const [panel, setPanel] = useState(false)
+  const myName: string = session?.user.user_metadata.full_name || session?.user.user_metadata.name || session?.user.email?.split('@')[0] || ''
   const canEdit = access.marks || access.points || access.notes
   const asked = access.admin ? (users ?? []).filter(u => u.state === 'asked').length : 0
 
@@ -69,6 +79,7 @@ export default function App() {
     Promise.all([loadState(), loadAccess()]).then(([s, a]) => {
       if (n !== loads.current) return // уже идёт более новая загрузка
       setAccess(a)
+      if (cloud && (a.marks || a.points || a.notes)) loadAuthors().then(x => { if (n === loads.current) setAuthors(x) }, () => {}); else setAuthors({})
       if (edits.current !== before) return
       // Открытую карточку, в которой ничего не вводили, обновляем: иначе следующее нажатие
       // записало бы старую заметку поверх той, что успел оставить другой редактор
@@ -120,6 +131,7 @@ export default function App() {
   }, [district])
 
   useEffect(() => {
+    fetch(import.meta.env.BASE_URL + 'data/index.json').then(r => (r.ok ? r.json() : null)).then(setIndex).catch(() => {})
     reload()
     googleEnabled().then(setGoogle).catch(() => setGoogle(false))
     if (loginError) say('Войти не получилось: ' + errText(new Error(loginError)))
@@ -129,15 +141,24 @@ export default function App() {
     return () => { off(); removeEventListener('focus', onFocus) }
   }, [reload])
 
-  const all = useMemo(() => [...osm, ...st.custom.filter(p => (p.district ?? HOME) === district.id)], [osm, st.custom, district])
+  // Строк с фильтрами бывает одна или две: список и сообщения начинаются под ними
+  const topRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const el = topRef.current!, set = () => el.parentElement!.style.setProperty('--top', el.offsetHeight + 'px')
+    const o = new ResizeObserver(set)
+    o.observe(el); set()
+    return () => o.disconnect()
+  }, [])
+
+  const all = useMemo(() => [...osm, ...st.custom.filter(p => (p.district ?? HOME) === district.id && !isBlankHouse(p, st.marks[p.id]))], [osm, st, district])
   const statusOf = useCallback((p: Place): Status => st.marks[p.id]?.s ?? 0, [st.marks])
   const found = useMemo(() => {
     const t = q.trim().toLowerCase()
-    return all.filter(p => (!statusF.length || statusF.includes(statusOf(p))) &&
+    return all.filter(p => (!late || isOverdue(st.marks[p.id])) && (!statusF.length || statusF.includes(statusOf(p))) &&
       (!t || [p.name, p.addr, p.area, st.marks[p.id]?.note, st.marks[p.id]?.contact].join(' ').toLowerCase().includes(t)))
-  }, [all, statusF, q, st.marks, statusOf])
+  }, [all, statusF, late, q, st.marks, statusOf])
   const shown = useMemo(() => found.filter(p => kindF.includes(p.kind)), [found, kindF])
-  const kinds = useMemo(() => KINDS.filter(k => k !== 'Точка' || all.some(p => p.kind === k)), [all])
+  const kinds = useMemo(() => KINDS.filter(k => k === 'ЖК' || k === 'УК' || all.some(p => p.kind === k)), [all])
   // Удалили последнюю свою точку: её фильтра больше нет, показываем всё
   const listKind = kindSel && kinds.includes(kindSel) ? kindSel : null
   const listed = useMemo(() => found
@@ -149,6 +170,9 @@ export default function App() {
     for (const p of listed) (g[p.area] ??= []).push(p)
     return Object.entries(g).sort(([a], [b]) => a.localeCompare(b, 'ru'))
   }, [listed])
+  const nearest = useMemo(() => me && listed.map(p => ({ p, m: meters(me, [p.lat, p.lon]) })).sort((a, b) => a.m - b.m), [listed, me])
+  const byDistrict = useMemo(() => index && countByDistrict(index, st), [index, st])
+  const overdue = useMemo(() => all.filter(p => isOverdue(st.marks[p.id])).length, [all, st.marks])
   const counts = useMemo(() => STATUSES.map((_, i) => all.filter(p => statusOf(p) === i).length), [all, statusOf])
 
   /** Введённое в открытой карточке ещё не сохранено */
@@ -161,6 +185,23 @@ export default function App() {
   }
   const leave = async () => !dirty() || confirmBox({ title: 'Закрыть без сохранения?', text: 'Введённый текст пропадёт.', yes: 'Закрыть', danger: true })
   async function close() { if (await leave()) setDraft(null) }
+  /** Список по расстоянию. Место нужно один раз и остаётся в браузере */
+  function near() {
+    if (me) { setMe(null); return }
+    if (!navigator.geolocation) { say('Браузер не умеет определять местоположение'); return }
+    setSeeking(true)
+    navigator.geolocation.getCurrentPosition(
+      ({ coords: c }) => { setSeeking(false); setMe([c.latitude, c.longitude]) },
+      e => { setSeeking(false); say(e.code === 1 ? 'Нет доступа к местоположению. Нажмите кнопку с прицелом на карте, она подскажет, как включить' : 'Не удалось определить местоположение, попробуйте ещё раз') },
+      { enableHighAccuracy: true, timeout: 20_000, maximumAge: 30_000 })
+  }
+  async function openHouse(h: { id: string; addr: string; lat: number; lon: number }) {
+    if (h.id === draft?.place.id) return
+    if (all.some(p => p.id === h.id)) { open(h.id); return }
+    if (!shape || shape === 'failed' || !await leave()) return
+    const saved = st.custom.find(p => p.id === h.id)
+    setDraft({ place: saved ?? { id: h.id, name: h.addr || 'Дом без адреса', kind: 'Дом', lat: h.lat, lon: h.lon, addr: '', area: areaOf(shape, h.lat, h.lon) ?? 'Вне района', district: district.id }, mark: st.marks[h.id] ?? { s: 0, at: 0 }, isNew: false })
+  }
   async function open(id: string | null) {
     if (id && id === draft?.place.id) return
     if (!await leave()) return
@@ -172,7 +213,7 @@ export default function App() {
     const next = DISTRICTS.find(x => x.id === id)
     if (!next || next === district || !await leave()) return
     // Всё от прошлого района убираем сразу, чтобы его точки не мелькнули на новой карте
-    setDraft(null); setFly(null); setAdding(false); setOsm([]); setMeta(''); setShape(null)
+    setDraft(null); setFly(null); setAdding(false); setOsm([]); setMeta(''); setLate(false); setShape(null)
     setDistrict(next); rememberDistrict(id)
   }
   function addAt(lat: number, lon: number) {
@@ -205,9 +246,10 @@ export default function App() {
     const place = { ...d.place, name: d.place.name.trim() || 'Без названия' }
     const mark: Mark = { ...d.mark, s, at: Date.now() }
     const text = !sameText(mark, stRef.current.marks[id])
+    const keep = place.custom || place.kind === 'Дом' // ЖК и УК есть в выгрузке OSM, остальное храним сами
     return commit(id,
-      x => ({ marks: { ...x.marks, [id]: mark }, custom: place.custom ? [...x.custom.filter(c => c.id !== id), place] : x.custom }),
-      next => saveMark(next, id, mark, place.custom ? place : undefined, text))
+      x => ({ marks: { ...x.marks, [id]: mark }, custom: keep ? [...x.custom.filter(c => c.id !== id), place] : x.custom }),
+      next => saveMark(next, id, mark, keep ? place : undefined, text).then(() => { if (myName) setAuthors(a => ({ ...a, [id]: myName })) }))
   }
   /** Статус сохраняется сразу по нажатию. У новой точки сначала нужны название и «Сохранить» */
   async function pick(s: Status) {
@@ -238,13 +280,14 @@ export default function App() {
     if (!draft) return
     const id = draft.place.id, own = draft.place.custom, name = st.custom.find(x => x.id === id)?.name ?? draft.place.name
     if (!await confirmBox(own
-      ? { title: `Удалить точку «${name}»?`, text: 'Вместе с ней удалятся статус, контакт и заметка. Вернуть их не получится.', yes: 'Удалить', danger: true }
-      : { title: `Сбросить отметку «${name}»?`, text: 'Статус станет «Не были», контакт и заметка сотрутся. Вернуть их не получится.', yes: 'Сбросить', danger: true })) return
+      ? { title: `Удалить точку «${name}»?`, text: 'Вместе с ней удалятся статус, контакт, заметка и фото. Вернуть их не получится.', yes: 'Удалить', danger: true }
+      : { title: `Сбросить отметку «${name}»?`, text: 'Статус станет «Не были», контакт, заметка и фото сотрутся. Вернуть их не получится.', yes: 'Сбросить', danger: true })) return
     const ok = await commit(id, x => {
       const marks = { ...x.marks }; delete marks[id]
       return { marks, custom: x.custom.filter(c => c.id !== id) }
     }, next => removeMark(next, id))
     if (!ok) return
+    if (access.photos && access.marks) listPhotos(id).then(l => removePhoto(...l.map(p => p.path))).catch(() => {})
     setDraft(c => (c?.place.id === id ? null : c))
     say(own ? 'Точка удалена' : 'Отметка сброшена')
   }
@@ -284,9 +327,9 @@ export default function App() {
   return (
     <div className={'app' + (view === 'list' ? ' is-list' : '')}>
       <Suspense fallback={<div className="map" />}>{shape === 'failed' ? <MapFailed /> : shape && <MapView key={district.id} district={district} shape={shape} places={shown} statusOf={statusOf} selected={d?.place.id ?? null} adding={adding}
-        onSelect={open} onAdd={addAt} flyTo={fly} say={say} />}</Suspense>
+        onSelect={open} onAdd={addAt} onHouse={openHouse} flyTo={fly} say={say} />}</Suspense>
 
-      <div className="top">
+      <div className="top" ref={topRef}>
         <div className="card search">
           <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></svg>
           <input type="search" placeholder="ЖК, УК, своя точка" value={q} onChange={e => setQ(e.target.value)} aria-label="Поиск" />
@@ -296,18 +339,13 @@ export default function App() {
           </button>
         </div>
         <div className="chips">
-          <label className="chip district">
-            <select aria-label="Район" value={district.id} onChange={e => choose(e.target.value)}>
-              {DISTRICTS.map(x => <option key={x.id} value={x.id}>{x.n}</option>)}
-            </select>
-            <span aria-hidden="true">{district.n}</span>
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
-          </label>
+          <DistrictPicker value={district} counts={byDistrict} onPick={choose} onSummary={() => setSummary(true)} />
           {STATUSES.map((s, i) => (
             <button key={i} className="chip" aria-pressed={statusF.includes(i as Status)} onClick={() => setStatusF(f => toggle(f, i as Status))}>
               <i style={{ background: s.color }} />{s.name}<b>{counts[i]}</b>
             </button>
           ))}
+          {(overdue > 0 || late) && <button className="chip" aria-pressed={late} title="Написали больше недели назад, ответа нет" onClick={() => setLate(!late)}>Пора напомнить<b>{overdue}</b></button>}
         </div>
         <Presence>{view === 'list' && (
           <div className="chips" role="group" aria-label="Тип объекта">
@@ -316,6 +354,7 @@ export default function App() {
                 {k === null ? 'Все' : KIND_NAMES[k]}{k && <b>{found.filter(p => p.kind === k).length}</b>}
               </button>
             ))}
+            <button className="chip near" aria-pressed={!!me} disabled={seeking} onClick={near}>{seeking ? 'Ищу вас…' : 'Ближайшие'}</button>
           </div>
         )}</Presence>
       </div>
@@ -324,10 +363,10 @@ export default function App() {
         <section className="list">
           <div className="list-in">
             {!listed.length && <p className="empty">{all.length ? 'Ничего не найдено' : meta ? 'В этом районе пока нет объектов' : 'Объекты ещё не загружены'}</p>}
-            {byArea.map(([area, ps]) => (
+            {(nearest ? [['Сначала ближайшие', nearest.map(x => x.p)] as const] : byArea).map(([area, ps]) => (
               <div key={area}>
                 <h2>{area}<span>{ps.length}</span></h2>
-                {ps.map(p => {
+                {ps.map((p, i) => {
                   const m = st.marks[p.id]
                   return (
                     <button key={p.id} className="item" onClick={() => open(p.id)}>
@@ -335,8 +374,10 @@ export default function App() {
                       <span>
                         <b>{p.name}</b>
                         <small>{p.kind}{p.addr && ' · ' + p.addr}{m?.at ? ' · ' + fmt(m.at) : ''}</small>
+                        {isOverdue(m) && <small className="late">Ответа нет {daysSince(m.at)} дн.</small>}
                         {m?.note && <small className="note">{m.note}</small>}
                       </span>
+                      {nearest && <em>{fmtMeters(nearest[i].m)}</em>}
                     </button>
                   )
                 })}
@@ -391,6 +432,7 @@ export default function App() {
         </div>
       )}</Presence>
 
+      <Presence>{summary && <Summary counts={byDistrict} onClose={() => setSummary(false)} onPick={id => { setSummary(false); choose(id) }} />}</Presence>
       <Presence>{panel && access.admin && <AccessPanel users={users} error={usersErr} refresh={refreshUsers} onClose={() => setPanel(false)} say={say} />}</Presence>
 
       <Presence>{d && (
@@ -401,7 +443,8 @@ export default function App() {
               <div>
                 <p className="kind">{d.place.kind} · {d.place.area}</p>
                 <h2>{d.isNew ? 'Новая точка' : d.place.name}</h2>
-                {(d.place.addr || d.mark.at > 0) && <p className="sub">{d.place.addr}{d.place.addr && d.mark.at ? ' · ' : ''}{d.mark.at ? 'обновлено ' + fmt(d.mark.at) : ''}</p>}
+                {(d.place.addr || d.mark.at > 0) && <p className="sub">{d.place.addr}{d.place.addr && d.mark.at ? ' · ' : ''}{d.mark.at ? 'обновлено ' + fmt(d.mark.at) + (authors[d.place.id] ? ', ' + authors[d.place.id] : '') : ''}</p>}
+                {(d.place.tel || d.place.web) && <p className="sub reach">{d.place.tel?.split('; ').map(t => <a key={t} href={'tel:' + t.replace(/[^+\d]/g, '')}>{t}</a>)}{d.place.web && <a href={d.place.web} target="_blank" rel="noopener noreferrer">Сайт</a>}</p>}
               </div>
               <button type="button" className="icon" aria-label="Закрыть" onClick={close}>
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>
@@ -411,7 +454,7 @@ export default function App() {
               {d.place.custom && <>
                 <label>Название<input value={d.place.name} autoFocus={d.isNew} disabled={!access.points} onChange={e => setPlace({ name: e.target.value })} placeholder="Доска у дома 5, ЖК «…», УК «…»" /></label>
                 <div className="row2">
-                  <label>Тип<select value={d.place.kind} disabled={!access.points} onChange={e => setPlace({ kind: e.target.value as Kind })}>{KINDS.map(k => <option key={k}>{k}</option>)}</select></label>
+                  <label>Тип<select value={d.place.kind} disabled={!access.points} onChange={e => setPlace({ kind: e.target.value as Kind })}>{KINDS.filter(k => k !== 'Дом').map(k => <option key={k}>{k}</option>)}</select></label>
                   <label>Адрес<input value={d.place.addr} disabled={!access.points} onChange={e => setPlace({ addr: e.target.value })} /></label>
                 </div>
               </>}
@@ -425,8 +468,10 @@ export default function App() {
               {access.notes && <label>Контакт<input value={d.mark.contact ?? ''} onChange={e => setMark({ contact: e.target.value })} placeholder="Телефон, имя, ссылка на чат" /></label>}
               {access.notes && <label>Заметка<textarea value={d.mark.note ?? ''} onChange={e => setMark({ note: e.target.value })} placeholder="Что ответили, сколько плакатов, когда повторить" /></label>}
             </fieldset>
+            {access.photos && !d.isNew && <Photos key={d.place.id} id={d.place.id} canAdd={access.marks} say={say} />}
             <div className="act">
-              {(access.notes || (d.place.custom && access.points)) && <button type="submit" className="primary" disabled={busy}>{busy ? 'Сохраняю…' : d.isNew || d.place.custom ? 'Сохранить' : 'Сохранить заметку'}</button>}
+              {(access.notes || (d.place.custom && access.points)) && <button type="submit" className="primary" disabled={busy}>{busy ? 'Сохраняю…' : 'Сохранить'}</button>}
+              {!d.isNew && <a className="btn" href={`https://yandex.ru/maps/?rtext=~${d.place.lat},${d.place.lon}&rtt=mt`} target="_blank" rel="noopener noreferrer">Маршрут</a>}
               {view === 'list' && <button type="button" onClick={() => { setView('map'); setFly([d.place.lat, d.place.lon]) }}>На карте</button>}
               {(d.place.custom ? access.points : access.marks) && !d.isNew && (d.place.custom || st.marks[d.place.id]) &&
                 <button type="button" className="danger" disabled={busy} onClick={remove}>{d.place.custom ? 'Удалить' : 'Сбросить'}</button>}

@@ -9,7 +9,9 @@
 По образцу Герцен-навигатора: подложки города нет, только район на белом фоне.
 
 - **Карта:** MapLibre GL JS, собственные слои из OpenStreetMap (здания, дороги, вода, зелень). Камера ограничена выбранным районом.
-- **Район** выбирается наверху, запоминается в браузере и попадает в ссылку: `?district=nevsky`. Список: `src/data/districts.json`.
+- **Район** выбирается наверху, запоминается в браузере и попадает в ссылку: `?district=nevsky`. Список: `src/data/districts.json`. Сводка по всем районам считается по `public/data/index.json`.
+- **Дома:** вблизи (масштаб от 15) можно нажать на любой дом и отметить его. Отмеченный дом хранится в `marks.place`, как своя точка.
+- **Фото** плакатов лежат в закрытом хранилище Supabase `photos`, видят их только редакторы. Перед отправкой снимок сжимается, координаты из него пропадают.
 - **Данные OSM** (`public/data/<район>/*.json`) выгружает `scripts/import-osm.mjs` в GitHub Actions раз в неделю; остальные сборки берут их из кэша. Сайт не обращается к Overpass сам.
 - **Отметки:** Supabase (статусы читают все, правки проверяет база по ролям). Если Supabase не настроен, отметки хранятся в браузере с экспортом и импортом.
 
@@ -36,5 +38,5 @@ npm run dev
 1. Создать проект на supabase.com. Authentication → URL Configuration: Site URL `https://huksleva.github.io/sbr88-map/`.
 2. Authentication → Sign In / Providers → Google: включить, вставить Client ID и Client Secret из [Google Auth Platform](https://console.cloud.google.com/auth/clients). В Google указать Authorized redirect URI, который показывает эта страница Supabase (`https://<проект>.supabase.co/auth/v1/callback`).
 3. Там же включить «Allow new users to sign up»: без выданных прав новый пользователь остаётся зрителем.
-4. Владельцу один раз войти на сайт, затем в SQL Editor выполнить `docs/supabase.sql`, вписав свою почту.
+4. Владельцу один раз войти на сайт, затем в SQL Editor выполнить `docs/supabase.sql`, вписав свою почту. После обновлений, которые меняют этот файл, выполнить его ещё раз: отметки и права сохранятся.
 5. URL проекта, публичный anon-ключ и почта владельца лежат в `.env.production`. Ключ service_role и Client Secret в репозиторий не кладутся.

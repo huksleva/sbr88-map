@@ -13,6 +13,10 @@ export async function testDb(before = '') {
     create role anon; create role authenticated;
     create schema auth; grant usage on schema auth, public to anon, authenticated;
     create table auth.users (id uuid primary key, email varchar, email_confirmed_at timestamptz, raw_user_meta_data jsonb);
+    create schema storage; grant usage on schema storage to anon, authenticated;
+    create table storage.buckets (id text primary key, name text, public boolean, file_size_limit bigint, allowed_mime_types text[]);
+    create table storage.objects (bucket_id text, name text);
+    alter table storage.objects enable row level security; grant all on storage.objects to anon, authenticated;
     create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('request.uid', true), '')::uuid $$;
     create function auth.jwt() returns jsonb language sql stable as $$ select jsonb_build_object('email', (select email from auth.users where id = auth.uid())) $$;
     grant execute on all functions in schema auth to anon, authenticated;

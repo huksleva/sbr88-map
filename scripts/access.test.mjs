@@ -53,7 +53,7 @@ test('запрос: принять, отклонить, забрать', async (
   await as(U.anna, 'select request_access()'); await as(U.anna, 'select request_access()')
   await as(U.boris, 'select request_access()')
   await assert.rejects(as(U.vera, 'select request_access()'), DENY) // почта не подтверждена
-  assert.deepEqual(await me(as, U.anna), { admin: false, marks: false, points: false, notes: false, state: 'asked' })
+  assert.deepEqual(await me(as, U.anna), { admin: false, marks: false, points: false, notes: false, photos: false, state: 'asked' })
   await assert.rejects(as(U.anna, upMark, ['w1', 1, null]), DENY)
   const users = await as(U.admin, 'select * from list_users()')
   assert.equal(users.length, 3)
@@ -93,6 +93,44 @@ test('каждая функция включается отдельно', async 
   await assert.rejects(as(U.anna, upMark, ['w5', 1, null]), DENY)
   await as(U.admin, `delete from marks where id = 'c2'`)
   assert.equal((await as(U.admin, `select * from marks_private where id = 'c2'`)).length, 0) // заметка ушла вместе с точкой
+})
+
+test('дом отмечает тот, у кого есть статусы, но не подменяет им точку', async () => {
+  const { as } = await testDb()
+  const H = { kind: 'Дом', name: 'Яхтенная ул., 24' }
+  await grant(as, U.anna, true, false, false)
+  await as(U.anna, upMark, ['w10', 3, H]); await as(U.anna, upMark, ['w10', 1, { ...H, name: 'Яхтенная ул., 24 к1' }])
+  await assert.rejects(as(U.anna, upMark, ['w10', 1, { kind: 'Точка' }]), DENY)
+  await assert.rejects(as(U.anna, upMark, ['c5', 1, H]), DENY)
+  await as(U.admin, upMark, ['c1', 0, P])
+  await assert.rejects(as(U.anna, upMark, ['c1', 0, H]), DENY)
+  await as(U.anna, `delete from marks where id = 'w10'`)
+  assert.equal((await as(U.admin, `select * from marks where id = 'w10'`)).length, 0)
+  await assert.rejects(as(U.boris, upMark, ['w11', 1, H]), DENY)
+})
+
+test('автора отметки видят только редакторы', async () => {
+  const { as } = await testDb()
+  await grant(as, U.anna, true, false, false)
+  await as(U.admin, upMark, ['w1', 1, null]); await as(U.anna, upMark, ['w1', 3, null]); await as(U.admin, upMark, ['w2', 1, null])
+  assert.deepEqual(await as(U.anna, 'select * from mark_authors() order by id'), [{ id: 'w1', name: 'Анна Петрова' }, { id: 'w2', name: 'Админ' }])
+  for (const who of [null, U.boris]) await assert.rejects(as(who, 'select * from mark_authors()'), DENY)
+  await as(U.admin, `delete from marks where id = 'w1'`)
+  assert.equal((await as(U.admin, 'select * from mark_authors()')).length, 1)
+})
+
+test('фото: добавляет и удаляет тот, у кого есть статусы, видят редакторы', async () => {
+  const { as } = await testDb()
+  const add = (who, name, b = 'photos') => as(who, 'insert into storage.objects values ($1, $2)', [b, name])
+  const see = async who => (await as(who, 'select * from storage.objects')).length
+  await grant(as, U.anna, true, false, false); await grant(as, U.boris, false, false, true)
+  await add(U.anna, 'w1/1.jpg')
+  for (const bad of ['1.jpg', 'w1/x.jpg', 'w1/1.html', '../w1/1.jpg']) await assert.rejects(add(U.anna, bad), DENY)
+  await assert.rejects(add(U.anna, 'w1/2.jpg', 'other'), DENY)
+  for (const who of [null, U.boris]) await assert.rejects(add(who, 'w1/3.jpg'), DENY)
+  assert.equal(await see(null), 0); assert.equal(await see(U.boris), 1)
+  await as(U.boris, 'delete from storage.objects'); assert.equal(await see(U.anna), 1)
+  await as(U.anna, 'delete from storage.objects'); assert.equal(await see(U.anna), 0)
 })
 
 test('без почты администратора ничего не меняется', async () => {

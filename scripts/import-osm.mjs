@@ -1,8 +1,8 @@
 // Выгружает из OpenStreetMap всё, что рисует карта: ЖК, УК, здания, дороги, воду и зелень
 // каждого района. Результат: public/data/<район>/*.json. Сайт не ходит в Overpass сам.
 // Запускается при сборке в GitHub Actions. Только некоторые районы: npm run data -- nevsky primorsky
-import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { addrOf, addressIndex, isUk } from './address.mjs'
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { addrOf, addressIndex, contactsOf, isUk } from './address.mjs'
 import { boxOf, clipRing, inPoly, polygons, rd } from './geom.mjs'
 import { overpass } from './overpass.mjs'
 
@@ -11,6 +11,7 @@ const OUT = new URL('../public/data/', import.meta.url)
 const SITE = 'https://huksleva.github.io/sbr88-map/data/'
 const FILES = ['places', 'zk', 'base', 'buildings']
 const ROADS = 'motorway|trunk|primary|secondary|tertiary|unclassified|residential|living_street|pedestrian'
+const SHEDS = /^(garages?|shed|roof|service|hut|kiosk|greenhouse|carport|toilets|transformer_tower|container|storage_tank|bridge|ruins)$/ // отмечать их незачем
 const SEA = json('../src/data/sea.json')
 const only = process.argv.slice(2)
 const districts = json('../src/data/districts.json').filter(d => !only.length || only.includes(d.id))
@@ -53,7 +54,7 @@ out geom;`, server)
     const isZk = t.landuse === 'residential' && t.name
     if ((isZk || (t.office && isUk(t.name))) && at && inside(at)) {
       const area = mo.find(m => m.p.some(q => inPoly(...at, q)))
-      if (area) places.push({ id: el.type[0] + el.id, kind: isZk ? 'ЖК' : 'УК', area: area.n, lat: rd(at[1]), lon: rd(at[0]), name: t.name, addr: addrOf(t) })
+      if (area) places.push({ id: el.type[0] + el.id, kind: isZk ? 'ЖК' : 'УК', area: area.n, lat: rd(at[1]), lon: rd(at[0]), name: t.name, addr: addrOf(t), ...contactsOf(t) })
     }
     if (isZk) { // контур: территория с названием, чтобы её было видно на карте целиком
       const p = polygons(el).filter(q => q[0].some(inside))
@@ -72,7 +73,12 @@ out geom;`, server)
     if (!el.tags?.building) continue
     const p = polygons(el).filter(q => inside(q[0][0]) || inside(q[0][Math.floor(q[0].length / 2)]))
     const num = el.tags['addr:housenumber'] // номер дома подписан на карте, чтобы ориентироваться
-    if (p.length) buildings.push(feature(num ? { n: num } : {}, p))
+    if (!p.length) continue
+    const addr = addrOf(el.tags)
+    buildings.push(feature({
+      ...(num && { n: num }), ...(addr && { a: addr }),
+      ...((addr || !SHEDS.test(el.tags.building)) && { id: el.type[0] + el.id }), // с id дом можно нажать и отметить
+    }, p))
   }
   // У УК адрес в OSM обычно не заполнен: берём у дома, в котором она находится
   const need = places.filter(p => !p.addr && p.kind === 'УК')
@@ -111,5 +117,9 @@ async function worker(server) {
 // По одному потоку на сервер: быстрее и не перегружает ни один из них
 await Promise.all([0, 1, 2].map(worker))
 if (failed.length) { console.error('Нет данных: ' + failed.join(', ')); process.exit(1) }
+// Список объектов по районам: по нему сайт считает сводку, не загружая сами районы
+const index = Object.fromEntries(json('../src/data/districts.json').map(d => [d.id, new URL(`${d.id}/places.json`, OUT)])
+  .filter(([, f]) => existsSync(f)).map(([id, f]) => [id, json(f).places.map(p => p.id)]))
+writeFileSync(new URL('index.json', OUT), JSON.stringify(index))
 // Сборка хранит выгрузку до следующей недели, только если вся она свежая
 if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `fresh=${fresh}\n`)

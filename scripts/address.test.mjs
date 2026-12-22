@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { addressIndex, isUk, short } from './address.mjs'
+import { addressIndex, contactsOf, isUk, short } from './address.mjs'
 
 // Квадратный дом ~55×55 м с центром в точке
 const box = (lon, lat, tags) => {
@@ -35,4 +35,9 @@ test('сокращение названий', () => assert.equal(short('Бога
 test('УК узнаётся по целому слову', () => {
   for (const n of ['УК Мир, участок 1', 'ТСж Дом с каминами', 'ЖилКомСервис 2', 'Центральная Управляющая Компания', 'Домоуправление ООО "ЖКС №3"']) assert.ok(isUk(n), n)
   for (const n of ['Северное проектно-конструкторское бюро', 'ООО "Наука"', 'Деньги в руки', 'ГУП ВУКП', 'Управление заказчика']) assert.ok(!isUk(n), n)
+})
+test('телефон и сайт', () => {
+  assert.deepEqual(contactsOf({ phone: '+7 812 1;+7 812 2', website: 'uk.ru/a' }), { tel: '+7 812 1; +7 812 2', web: 'https://uk.ru/a' })
+  assert.deepEqual(contactsOf({ 'contact:website': 'http://uk.ru' }), { web: 'http://uk.ru' })
+  assert.deepEqual(contactsOf({ website: 'javascript:alert(1)' }), {})
 })
