@@ -15,7 +15,9 @@ import { errText, fmt, fmtMeters, matches, meters } from './util'
 /** Карта тяжёлая: сначала показываем поиск и кнопки, её код грузим после первой отрисовки */
 const MapView = lazy(async () => {
   await new Promise<void>(done => { requestAnimationFrame(() => setTimeout(done)); setTimeout(done, 500) }) // в фоновой вкладке кадров нет
-  try { return { default: (await import('./MapView')).MapView } } catch { return { default: MapFailed } }
+  // Карта рисует подписи шрифтом сайта: пока грузится её код, ждём кириллицу, но не дольше секунды
+  const font = Promise.race([document.fonts.load('16px "Golos Text Variable"', 'Дом №1'), new Promise(done => setTimeout(done, 1000))]).catch(() => {})
+  try { const [m] = await Promise.all([import('./MapView'), font]); return { default: m.MapView } } catch { return { default: MapFailed } }
 })
 function MapFailed() {
   return <div className="map map-off"><p>Карта не загрузилась. Проверьте интернет</p><button onClick={() => location.reload()}>Обновить страницу</button></div>

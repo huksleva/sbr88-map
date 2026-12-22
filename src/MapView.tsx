@@ -18,6 +18,7 @@ const C = {
   road: '#FFFFFF', casing: '#D5D9E0', building: '#FFFFFF', bOutline: '#CDD2DB', label: '#6B7280', accent: '#1F3C88',
 }
 const HOUSE_ZOOM = 15 // с этого приближения дома можно нажимать
+const FONT = ['Golos Text Variable']
 const DATA = import.meta.env.BASE_URL + 'data/'
 const empty = { type: 'FeatureCollection', features: [] } as GeoJSON.FeatureCollection
 
@@ -84,11 +85,11 @@ export function MapView({ district, shape, places, statusOf, selected, adding, o
       dragRotate: false, pitchWithRotate: false,
       style: {
         version: 8,
-        glyphs: 'https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf',
+        // Без glyphs подписи рисует сам браузер шрифтом сайта: дома и точки ждали бы чужой сервер шрифтов
         sources: {
           areas: { type: 'geojson', data: areas },
           outside: { type: 'geojson', data: outsideOf(shape) },
-          names: { type: 'geojson', data: namesOf(shape) }, // отдельно от заливки: подписи ждут шрифт с чужого сервера, район ждать не должен
+          names: { type: 'geojson', data: namesOf(shape) }, // отдельно от заливки, чтобы район не ждал подписей
           base: { type: 'geojson', data: empty },
           buildings: { type: 'geojson', data: empty, promoteId: 'id' },
           places: { type: 'geojson', data: empty, promoteId: 'id', cluster: true, clusterMaxZoom: 11, clusterRadius: 30,
@@ -113,14 +114,14 @@ export function MapView({ district, shape, places, statusOf, selected, adding, o
           { id: 'house-sel', type: 'line', source: 'buildings', minzoom: 12, paint: { 'line-color': C.accent, 'line-width': ['case', ['boolean', ['feature-state', 'sel'], false], 3, 0] } },
           { id: 'outside', type: 'fill', source: 'outside', paint: { 'fill-color': '#FFFFFF' } },
           { id: 'house-label', type: 'symbol', source: 'buildings', minzoom: 16, filter: ['has', 'n'],
-            layout: { 'text-field': ['get', 'n'], 'text-font': ['Noto Sans Regular'], 'text-size': 11 },
+            layout: { 'text-field': ['get', 'n'], 'text-font': FONT, 'text-size': 11 },
             paint: { 'text-color': C.label, 'text-halo-color': '#fff', 'text-halo-width': 1 } },
           { id: 'area-line', type: 'line', source: 'areas', paint: { 'line-color': C.outline, 'line-width': 1.2 } },
           { id: 'road-label', type: 'symbol', source: 'base', minzoom: 14.5, filter: ['all', ['==', ['get', 'k'], 'road'], ['!=', ['get', 'n'], '']],
-            layout: { 'symbol-placement': 'line', 'text-field': ['get', 'n'], 'text-font': ['Noto Sans Regular'], 'text-size': 11 },
+            layout: { 'symbol-placement': 'line', 'text-field': ['get', 'n'], 'text-font': FONT, 'text-size': 11 },
             paint: { 'text-color': C.label, 'text-halo-color': '#fff', 'text-halo-width': 1.5 } },
           { id: 'area-label', type: 'symbol', source: 'names', maxzoom: 13.5,
-            layout: { 'text-field': ['get', 'n'], 'text-font': ['Noto Sans Regular'], 'text-size': 13, 'text-max-width': 8 },
+            layout: { 'text-field': ['get', 'n'], 'text-font': FONT, 'text-size': 13, 'text-max-width': 8 },
             paint: { 'text-color': '#9AA1AD', 'text-halo-color': C.land, 'text-halo-width': 2 } },
           { id: 'cluster', type: 'circle', source: 'places', filter: ['has', 'point_count'],
             paint: {
@@ -130,7 +131,7 @@ export function MapView({ district, shape, places, statusOf, selected, adding, o
               'circle-radius': ['step', ['get', 'point_count'], 14, 20, 18, 100, 23, 400, 28],
             } },
           { id: 'cluster-count', type: 'symbol', source: 'places', filter: ['has', 'point_count'],
-            layout: { 'text-field': ['get', 'point_count_abbreviated'], 'text-font': ['Noto Sans Regular'], 'text-size': 12, 'text-allow-overlap': true },
+            layout: { 'text-field': ['get', 'point_count_abbreviated'], 'text-font': FONT, 'text-size': 12, 'text-allow-overlap': true },
             paint: { 'text-color': '#111827' } },
           { id: 'place-halo', type: 'circle', source: 'places', filter: ['all', ['!', ['has', 'point_count']], ['==', ['get', 'sel'], 1]],
             paint: { 'circle-radius': 16, 'circle-color': C.accent, 'circle-opacity': 0.18 } },
@@ -142,7 +143,7 @@ export function MapView({ district, shape, places, statusOf, selected, adding, o
               'circle-stroke-width': ['case', ['==', ['get', 'sel'], 1], 3, 2],
             } },
           { id: 'place-label', type: 'symbol', source: 'places', minzoom: 12.5, filter: ['!', ['has', 'point_count']],
-            layout: { 'text-field': ['get', 'name'], 'text-font': ['Noto Sans Regular'], 'text-size': 11, 'text-offset': [0, 1.1], 'text-anchor': 'top', 'text-max-width': 9, 'text-optional': true },
+            layout: { 'text-field': ['get', 'name'], 'text-font': FONT, 'text-size': 11, 'text-offset': [0, 1.1], 'text-anchor': 'top', 'text-max-width': 9, 'text-optional': true },
             paint: { 'text-color': '#111827', 'text-halo-color': '#fff', 'text-halo-width': 1.5 } },
           { id: 'me-area', type: 'fill', source: 'me', filter: ['==', ['geometry-type'], 'Polygon'], paint: { 'fill-color': '#1A73E8', 'fill-opacity': 0.14 } },
           { id: 'me', type: 'circle', source: 'me', filter: ['==', ['geometry-type'], 'Point'],
@@ -159,22 +160,20 @@ export function MapView({ district, shape, places, statusOf, selected, adding, o
         far: `Вы далеко от ${district.gen} района`,
       }[f])
     })
-    const load = (src: string, file: string) => fetch(`${DATA}${district.id}/${file}`).then(r => { if (!r.ok) throw new Error(file); return r.json() }).then(d => { if (map.current === m) (m.getSource(src) as GeoJSONSource | undefined)?.setData(d) })
+    // Качаем сразу, не дожидаясь карты. Событие load для этого не годится: оно ждёт, пока нарисуется всё, что уже есть
+    const ready = new Promise<void>(done => { m.once('style.load', () => done()) })
+    const load = (src: string, file: string) => fetch(`${DATA}${district.id}/${file}`).then(r => { if (!r.ok) throw new Error(file); return r.json() }).then(async d => { await ready; if (map.current === m) (m.getSource(src) as GeoJSONSource | undefined)?.setData(d) })
     // Дома видны только вблизи (слой с 12), поэтому и грузим их, когда карту приблизили. Не вышло: повторим при следующем движении
     let houses = false
     const loadHouses = () => {
-      if (houses || m.getZoom() < 11.5) return
+      if (houses || (m.getZoom() < 11.5 && !cb.current.flyTo)) return // к найденному объекту камера ещё только летит
       houses = true
       load('buildings', 'buildings.json').catch(() => { houses = false })
     }
-    m.on('load', () => {
-      load('zk', 'zk.json').catch(() => {})
-      // Пока карта грузилась, в списке могли выбрать объект: тогда камера уже летит к нему
-      if (!cb.current.flyTo) m.fitBounds([w, s, e, n], { padding: { top, bottom: 80, left: 12, right: 12 }, animate: false })
-      load('base', 'base.json').catch(() => {})
-      loadHouses()
-      m.on('zoom', loadHouses); m.on('moveend', loadHouses)
-    })
+    load('zk', 'zk.json').catch(() => {})
+    load('base', 'base.json').catch(() => {})
+    loadHouses()
+    m.on('zoom', loadHouses); m.on('moveend', loadHouses)
     m.on('click', (ev: MapMouseEvent) => {
       const cl = m.queryRenderedFeatures(ev.point, { layers: ['cluster'] })[0]
       if (cl) {
@@ -210,8 +209,8 @@ export function MapView({ district, shape, places, statusOf, selected, adding, o
       (m.getSource('places') as GeoJSONSource | undefined)?.setData(data)
       for (const p of places) if (p.kind === 'ЖК') m.setFeatureState({ source: 'zk', id: p.id }, { s: statusOf(p) })
     }
-    // Не isStyleLoaded(): он ложный и после load, пока догружаются данные, и тогда точки терялись
-    if (m.getSource('places')) set(); else m.once('load', set)
+    // Не isStyleLoaded(): он ложный, пока догружаются данные, и тогда точки терялись
+    if (m.getSource('places')) set(); else m.once('style.load', set)
   }, [places, statusOf, selected])
 
   // Отмеченные дома закрашены по статусу, открытый обведён
@@ -227,7 +226,7 @@ export function MapView({ district, shape, places, statusOf, selected, adding, o
       if (selected) m.setFeatureState({ source: 'buildings', id: selected }, { sel: true })
       houses.current = [...marked.map(p => p.id), ...(selected ? [selected] : [])]
     }
-    if (m.getSource('buildings')) set(); else m.once('load', set)
+    if (m.getSource('buildings')) set(); else m.once('style.load', set)
   }, [places, statusOf, selected])
 
   // На телефоне низ занят карточкой: показываем объект над ней
