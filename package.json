@@ -8,7 +8,7 @@
     "build": "node scripts/preview.mjs && tsc -b && vite build",
     "lint": "oxlint",
     "preview": "vite preview",
-    "test": "node --test scripts/address.test.mjs scripts/geom.test.mjs scripts/access.test.mjs",
+    "test": "node --test scripts/address.test.mjs scripts/geom.test.mjs scripts/access.test.mjs scripts/letter.test.mjs",
     "data": "node scripts/import-osm.mjs",
     "areas": "node scripts/areas.mjs",
     "og": "node scripts/og.mjs"

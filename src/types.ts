@@ -15,6 +15,7 @@ export interface Place {
   district?: string // у своих точек и домов: район, на карте которого их отметили
   tel?: string
   web?: string
+  email?: string
 }
 
 /** Отметка пользователя по объекту */

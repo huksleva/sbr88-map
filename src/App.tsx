@@ -4,6 +4,8 @@ import { DISTRICTS, HOME, areaOf, firstDistrict, loadShape, rememberDistrict, ty
 import { AccessPanel } from './AccessPanel'
 import { ConfirmHost, confirmBox } from './confirm'
 import { DistrictPicker, Summary } from './Districts'
+import { LetterForm } from './LetterForm'
+import { letterFor, withEmail, type Letter } from './letter'
 import { Photos } from './Photos'
 import { Presence } from './Presence'
 import { Preview } from './Preview'
@@ -78,6 +80,7 @@ export default function App() {
   const [menu, setMenu] = useState(false)
   const [toast, setToast] = useState<{ text: string; undo?: () => void } | null>(null)
   const [email, setEmail] = useState('')
+  const [letter, setLetter] = useState<{ place: Place; first: Letter } | null>(null)
   const fileRef = useRef<HTMLInputElement>(null)
 
   const [access, setAccess] = useState<Access>(VIEWER)
@@ -343,6 +346,17 @@ export default function App() {
     setDraft(c => (c?.place.id === id && sameText(c.mark, d.mark) ? null : c && c.place.id === id ? { ...c, isNew: false } : c))
     say('Сохранено')
   }
+  /** Письмо ушло: ставим «Написали» и запоминаем адрес. «Расклеено» не трогаем: письмо этого не отменяет */
+  async function sent(place: Place, l: Letter) {
+    setLetter(null)
+    const id = place.id, old = stRef.current.marks[id] ?? { s: 0, at: 0 }, s: Status = old.s === 3 ? 3 : 1
+    const own = stRef.current.custom.find(x => x.id === id)
+    const ok = (!place.custom || !!own) && await store({ place: own ?? place, mark: { ...old, contact: withEmail(old.contact, l.to) }, isNew: false }, s)
+    if (!ok) { say('Письмо отправлено, но отметка не сохранилась: поставьте «Написали» сами'); return }
+    // Недописанное в карточке остаётся
+    setDraft(c => (c?.place.id === id ? { ...c, mark: { ...c.mark, s, at: Date.now(), contact: withEmail(c.mark.contact, l.to) } } : c))
+    say('Письмо отправлено')
+  }
   async function remove() {
     if (!draft) return
     const id = draft.place.id, own = draft.place.custom, name = st.custom.find(x => x.id === id)?.name ?? draft.place.name
@@ -559,6 +573,7 @@ export default function App() {
             </fieldset>
             {access.photos && !d.isNew && <Photos key={d.place.id} id={d.place.id} canAdd={access.marks} say={say} />}
             <div className="act">
+              {session?.user.email && access.notes && access.marks && !d.isNew && <button type="button" disabled={busy} onClick={() => setLetter({ place: d.place, first: letterFor(d.place, d.mark.contact, myName) })}>Отправить письмо</button>}
               {(access.notes || (d.place.custom && access.points)) && <button type="submit" className="primary" disabled={busy}>{busy ? 'Сохраняю…' : 'Сохранить'}</button>}
               {!d.isNew && <a className="btn" href={`https://yandex.ru/maps/?rtext=~${d.place.lat},${d.place.lon}&rtt=mt`} target="_blank" rel="noopener noreferrer">Маршрут</a>}
               {view === 'list' && <button type="button" onClick={() => { setView('map'); setFly([d.place.lat, d.place.lon]) }}>На карте</button>}
@@ -569,6 +584,8 @@ export default function App() {
           </form>
         </div>
       )}</Presence>
+      {letter && session?.user.email && <LetterForm key={letter.place.id} name={letter.place.name} first={letter.first} email={session.user.email}
+        google={!!session.user.app_metadata.providers?.includes('google')} onSent={l => sent(letter.place, l)} onClose={() => setLetter(null)} say={say} />}
       <ConfirmHost />
     </div>
   )

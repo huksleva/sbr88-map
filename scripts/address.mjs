@@ -68,6 +68,7 @@ export const isUk = name => /(^|[^а-яё])(УК|ТСЖ|ТСН|ЖКС|ЖЭС|Ж�
 /** Телефон и сайт из тегов. Сайт только http(s): адрес попадает в ссылку */
 export function contactsOf(t = {}) {
   const tel = t.phone ?? t['contact:phone'] ?? t['contact:mobile'], url = (t.website ?? t['contact:website'] ?? t.url)?.trim()
+  const email = (t.email ?? t['contact:email'])?.split(/[;,\s]+/).find(s => /^[^@]+@[^@]+\.[^@.]+$/.test(s))
   const web = url && (/^https?:\/\//i.test(url) ? url : /^[^\s:/]+\.[^\s:]+$/.test(url) ? 'https://' + url : '')
-  return { ...(tel && { tel: tel.split(/[;,]/).map(s => s.trim()).filter(Boolean).join('; ') }), ...(web && { web }) }
+  return { ...(tel && { tel: tel.split(/[;,]/).map(s => s.trim()).filter(Boolean).join('; ') }), ...(web && { web }), ...(email && { email }) }
 }

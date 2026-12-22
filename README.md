@@ -14,6 +14,7 @@
 - **Поиск** идёт по всему городу: при первом запросе сайт загружает `places.json` всех районов (вместе около 120 КБ) и ищет по названиям, адресам, округам, контактам и заметкам.
 - **Дома:** вблизи (масштаб от 15) можно нажать на любой дом и отметить его. Отмеченный дом хранится в `marks.place`, как своя точка.
 - **Фото** плакатов лежат в закрытом хранилище Supabase `photos`, видят их только редакторы. Перед отправкой снимок сжимается, координаты из него пропадают.
+- **Письмо** из карточки уходит из Gmail вошедшего редактора (`src/gmail.ts`), ответ приходит ему же. Сайт просит у Google только право отправлять, ключ живёт в памяти вкладки.
 - **Данные OSM** (`public/data/<район>/*.json`) выгружает `scripts/import-osm.mjs` в GitHub Actions раз в неделю; остальные сборки берут их из кэша. Сайт не обращается к Overpass сам.
 - **Отметки:** Supabase (статусы читают все, правки проверяет база по ролям). Если Supabase не настроен, отметки хранятся в браузере с экспортом и импортом.
 
@@ -41,4 +42,5 @@ npm run dev
 2. Authentication → Sign In / Providers → Google: включить, вставить Client ID и Client Secret из [Google Auth Platform](https://console.cloud.google.com/auth/clients). В Google указать Authorized redirect URI, который показывает эта страница Supabase (`https://<проект>.supabase.co/auth/v1/callback`).
 3. Там же включить «Allow new users to sign up»: без выданных прав новый пользователь остаётся зрителем.
 4. Владельцу один раз войти на сайт, затем в SQL Editor выполнить `docs/supabase.sql`, вписав свою почту. После обновлений, которые меняют этот файл, выполнить его ещё раз: отметки и права сохранятся.
-5. URL проекта, публичный anon-ключ и почта владельца лежат в `.env.production`. Ключ service_role и Client Secret в репозиторий не кладутся.
+5. Для писем в том же проекте Google Cloud: включить Gmail API, в Data Access добавить право `gmail.send`, в Client ID указать Authorized JavaScript origin `https://huksleva.github.io`. Client ID записать в `VITE_GOOGLE_CLIENT_ID`.
+6. URL проекта, публичный anon-ключ и почта владельца лежат в `.env.production`. Ключ service_role и Client Secret в репозиторий не кладутся.

@@ -170,6 +170,14 @@ a { color: var(--primary); }
 .act { display: flex; gap: 8px; margin-top: 14px; flex-wrap: wrap; white-space: nowrap; }
 .primary { flex: 1; background: var(--primary); color: #fff; border-color: var(--primary); font-weight: 700; }
 .danger { color: #E5322D; }
+/* Окно с письмом */
+.letter { width: min(560px, calc(100% - 24px)); max-height: calc(100dvh - 24px); }
+.letter label { display: grid; gap: 4px; font-size: 13px; color: var(--muted); }
+.letter :is(input, textarea) { width: 100%; border: 1px solid var(--border); border-radius: 12px; padding: 11px 12px; background: var(--surface); font-size: 16px; color: var(--text); }
+.letter textarea { height: 340px; max-height: 45dvh; min-height: 120px; resize: vertical; }
+.letter p { font-size: 13px; overflow-wrap: anywhere; }
+.letter .err { color: #C62823; }
+.letter button:disabled { opacity: .6; cursor: default; }
 /* Окно подтверждения */
 .confirm { width: min(400px, calc(100% - 32px)); border: 0; border-radius: 20px; padding: 0; color: var(--text); background: var(--bg); box-shadow: var(--shadow); }
 .confirm form { padding: 20px; }
