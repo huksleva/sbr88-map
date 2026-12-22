@@ -4,11 +4,11 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
-    "dev": "node scripts/preview.mjs && vite",
-    "build": "node scripts/preview.mjs && tsc -b && vite build",
+    "dev": "node scripts/emails.mjs && node scripts/preview.mjs && vite",
+    "build": "node scripts/emails.mjs && node scripts/preview.mjs && tsc -b && vite build",
     "lint": "oxlint",
     "preview": "vite preview",
-    "test": "node --test scripts/address.test.mjs scripts/geom.test.mjs scripts/access.test.mjs scripts/letter.test.mjs",
+    "test": "node --test scripts/address.test.mjs scripts/geom.test.mjs scripts/access.test.mjs scripts/letter.test.mjs scripts/emails.test.mjs",
     "data": "node scripts/import-osm.mjs",
     "areas": "node scripts/areas.mjs",
     "og": "node scripts/og.mjs"

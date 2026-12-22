@@ -16,6 +16,7 @@ export interface Place {
   tel?: string
   web?: string
   email?: string
+  by?: string // чья это почта: управляющая компания, ТСЖ или застройщик
 }
 
 /** Отметка пользователя по объекту */

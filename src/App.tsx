@@ -548,6 +548,7 @@ export default function App() {
                 <h2>{d.isNew ? 'Новая точка' : d.place.name}</h2>
                 {(d.place.addr || d.mark.at > 0) && <p className="sub">{d.place.addr}{d.place.addr && d.mark.at ? ' · ' : ''}{d.mark.at ? 'обновлено ' + fmt(d.mark.at) + (authors[d.place.id] ? ', ' + authors[d.place.id] : '') : ''}</p>}
                 {(d.place.tel || d.place.web) && <p className="sub reach">{d.place.tel?.split('; ').map(t => <a key={t} href={'tel:' + t.replace(/[^+\d]/g, '')}>{t}</a>)}{d.place.web && <a href={d.place.web} target="_blank" rel="noopener noreferrer">Сайт</a>}</p>}
+                {d.place.email && <p className="sub reach"><a href={'mailto:' + d.place.email}>{d.place.email}</a>{d.place.by && <span>{d.place.by}</span>}</p>}
               </div>
               <button type="button" className="icon" aria-label="Закрыть" onClick={close}>
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>
