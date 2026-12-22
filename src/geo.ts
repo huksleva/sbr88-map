@@ -13,6 +13,24 @@ export const HOME = 'primorsky'
 const files = import.meta.glob<Shape>('./data/areas/*.json', { import: 'default' })
 export const loadShape = (id: string) => files[`./data/areas/${id}.json`]()
 
+const get = async (path: string) => {
+  const r = await fetch(import.meta.env.BASE_URL + 'data/' + path)
+  if (!r.ok) throw new Error('network ' + r.status)
+  return r.json()
+}
+/** Начатые заранее загрузки. Забрали: забываем, чтобы не держать в памяти слои прошлых районов */
+const early = new Map<string, Promise<unknown>>()
+/** Слои района качаются, пока ещё готовится код карты */
+export function preloadLayers(id: string) {
+  early.clear()
+  for (const f of ['zk', 'base']) { const p = get(`${id}/${f}.json`); p.catch(() => {}); early.set(`${id}/${f}.json`, p) }
+}
+export function loadLayer(path: string) {
+  const p = early.get(path)
+  early.delete(path)
+  return p ? p.catch(() => get(path)) : get(path)
+}
+
 const KEY = 'sbr88-district'
 const known = (id: string | null) => DISTRICTS.find(d => d.id === id)
 /** Район из ссылки (?district=nevsky), иначе прошлый выбор */

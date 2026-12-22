@@ -1,6 +1,6 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Session } from '@supabase/supabase-js'
-import { DISTRICTS, HOME, areaOf, firstDistrict, loadShape, rememberDistrict, type District, type Shape } from './geo'
+import { DISTRICTS, HOME, areaOf, firstDistrict, loadShape, preloadLayers, rememberDistrict, type District, type Shape } from './geo'
 import { AccessPanel } from './AccessPanel'
 import { ConfirmHost, confirmBox } from './confirm'
 import { DistrictPicker, Summary } from './Districts'
@@ -126,6 +126,7 @@ export default function App() {
   useEffect(() => {
     let live = true
     document.title = `Карта обхода: ${district.n} район Санкт-Петербурга`
+    preloadLayers(district.id)
     loadShape(district.id).then(s => { if (live) setShape(s) }, () => { if (live) setShape('failed') })
     fetch(`${import.meta.env.BASE_URL}data/${district.id}/places.json`)
       .then(r => { if (!r.ok) throw new Error('network ' + r.status); return r.json() as Promise<{ at: string; places: Place[] }> })

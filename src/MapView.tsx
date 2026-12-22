@@ -4,7 +4,7 @@ import * as maplibregl from 'maplibre-gl'
 import type { GeoJSONSource, Map, MapMouseEvent } from 'maplibre-gl'
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url'
 import 'maplibre-gl/dist/maplibre-gl.css'
-import { boundsOf, type District, type Shape } from './geo'
+import { boundsOf, loadLayer, type District, type Shape } from './geo'
 import { LocateHelp } from './LocateHelp'
 import { locator, type LocateFail, type LocateState } from './locate'
 import { Presence } from './Presence'
@@ -19,7 +19,6 @@ const C = {
 }
 const HOUSE_ZOOM = 15 // с этого приближения дома можно нажимать
 const FONT = ['Golos Text Variable']
-const DATA = import.meta.env.BASE_URL + 'data/'
 const empty = { type: 'FeatureCollection', features: [] } as GeoJSON.FeatureCollection
 
 const areasOf = (shape: Shape): GeoJSON.FeatureCollection => ({
@@ -162,7 +161,7 @@ export function MapView({ district, shape, places, statusOf, selected, adding, o
     })
     // Качаем сразу, не дожидаясь карты. Событие load для этого не годится: оно ждёт, пока нарисуется всё, что уже есть
     const ready = new Promise<void>(done => { m.once('style.load', () => done()) })
-    const load = (src: string, file: string) => fetch(`${DATA}${district.id}/${file}`).then(r => { if (!r.ok) throw new Error(file); return r.json() }).then(async d => { await ready; if (map.current === m) (m.getSource(src) as GeoJSONSource | undefined)?.setData(d) })
+    const load = (src: string, file: string) => loadLayer(`${district.id}/${file}`).then(async d => { await ready; if (map.current === m) (m.getSource(src) as GeoJSONSource | undefined)?.setData(d as GeoJSON.GeoJSON) })
     // Дома видны только вблизи (слой с 12), поэтому и грузим их, когда карту приблизили. Не вышло: повторим при следующем движении
     let houses = false
     const loadHouses = () => {
