@@ -230,7 +230,8 @@ export function MapView({ district, shape, places, statusOf, selected, adding, o
     if (m.getSource('buildings')) set(); else m.once('load', set)
   }, [places, statusOf, selected])
 
-  useEffect(() => { if (flyTo) map.current?.flyTo({ center: [flyTo[1], flyTo[0]], zoom: 16.5, duration: 600 }) }, [flyTo])
+  // На телефоне низ занят карточкой: показываем объект над ней
+  useEffect(() => { if (flyTo) map.current?.flyTo({ center: [flyTo[1], flyTo[0]], zoom: 16.5, duration: 600, offset: [0, innerWidth < 900 ? -innerHeight * 0.2 : 0] }) }, [flyTo])
   useEffect(() => { const c = map.current?.getCanvas(); if (c) c.style.cursor = adding ? 'crosshair' : '' }, [adding])
 
   const name = { off: 'Моё местоположение', wait: 'Ищу вас, нажмите, чтобы отменить', on: 'Вернуться к моему местоположению' }[locState]

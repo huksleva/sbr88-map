@@ -1,15 +1,16 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Session } from '@supabase/supabase-js'
-import { DISTRICTS, HOME, areaOf, firstDistrict, loadShape, rememberDistrict, type Shape } from './geo'
+import { DISTRICTS, HOME, areaOf, firstDistrict, loadShape, rememberDistrict, type District, type Shape } from './geo'
 import { AccessPanel } from './AccessPanel'
 import { ConfirmHost, confirmBox } from './confirm'
 import { DistrictPicker, Summary } from './Districts'
 import { Photos } from './Photos'
 import { Presence } from './Presence'
+import { SearchResults, districtName, useCity, type CityPlace } from './Search'
 import { countByDistrict, daysSince, isBlankHouse, isOverdue } from './stats'
 import { VIEWER, cloud, listPhotos, loadAuthors, removePhoto, googleEnabled, listUsers, loadAccess, loadState, loginError, onSession, removeMark, requestAccess, saveMark, signIn, signInGoogle, signOut, type Access, type State, type User } from './backend'
 import { KINDS, KIND_NAMES, STATUSES, type Kind, type Mark, type Place, type Status } from './types'
-import { errText, fmt, fmtMeters, meters } from './util'
+import { errText, fmt, fmtMeters, matches, meters } from './util'
 
 /** Карта тяжёлая: сначала показываем поиск и кнопки, её код грузим после первой отрисовки */
 const MapView = lazy(async () => {
@@ -36,6 +37,7 @@ export default function App() {
   const [statusF, setStatusF] = useState<Status[]>([])
   const [kindF, setKindF] = useState<Kind[]>([...KINDS])
   const [q, setQ] = useState('')
+  const [typing, setTyping] = useState(false) // курсор в строке поиска: под ней подсказки
   const [kindSel, setKindSel] = useState<Kind | null>(null)
   const [pending, setPending] = useState<string[]>([])
   const [adding, setAdding] = useState(false)
@@ -152,11 +154,20 @@ export default function App() {
 
   const all = useMemo(() => [...osm, ...st.custom.filter(p => (p.district ?? HOME) === district.id && !isBlankHouse(p, st.marks[p.id]))], [osm, st, district])
   const statusOf = useCallback((p: Place): Status => st.marks[p.id]?.s ?? 0, [st.marks])
-  const found = useMemo(() => {
-    const t = q.trim().toLowerCase()
-    return all.filter(p => (!late || isOverdue(st.marks[p.id])) && (!statusF.length || statusF.includes(statusOf(p))) &&
-      (!t || [p.name, p.addr, p.area, st.marks[p.id]?.note, st.marks[p.id]?.contact].join(' ').toLowerCase().includes(t)))
-  }, [all, statusF, late, q, st.marks, statusOf])
+  const text = q.trim()
+  const fits = useCallback((p: Place) => !text || matches(text, p.name, p.addr, p.area, st.marks[p.id]?.note, st.marks[p.id]?.contact), [text, st.marks])
+  const passes = useCallback((p: Place) => (!late || isOverdue(st.marks[p.id])) && (!statusF.length || statusF.includes(statusOf(p))), [late, statusF, st.marks, statusOf])
+  const found = useMemo(() => all.filter(p => passes(p) && fits(p)), [all, passes, fits])
+  // Поиск по всему городу: сначала открытый район, внутри него и дальше сначала совпадения в названии
+  const city = useCity(!!text)
+  const cityFound = useMemo((): CityPlace[] => {
+    if (!text) return []
+    const own = st.custom.filter(p => (p.district ?? HOME) !== district.id && !isBlankHouse(p, st.marks[p.id])).map(p => ({ ...p, district: p.district ?? HOME }))
+    const rest = Array.isArray(city) ? city.filter(p => p.district !== district.id) : []
+    const rank = (p: CityPlace) => (p.district === district.id ? 0 : 2) + (matches(text, p.name) ? 0 : 1)
+    return [...all.map(p => ({ ...p, district: district.id })), ...rest, ...own].filter(fits)
+      .sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name, 'ru', { numeric: true }))
+  }, [text, city, all, st, district, fits])
   const shown = useMemo(() => found.filter(p => kindF.includes(p.kind)), [found, kindF])
   const kinds = useMemo(() => KINDS.filter(k => k === 'ЖК' || k === 'УК' || all.some(p => p.kind === k)), [all])
   // Удалили последнюю свою точку: её фильтра больше нет, показываем всё
@@ -165,6 +176,7 @@ export default function App() {
     .filter(p => !listKind || p.kind === listKind)
     .sort((a, b) => statusOf(b) - statusOf(a) || a.name.localeCompare(b.name, 'ru', { numeric: true }) || a.addr.localeCompare(b.addr, 'ru', { numeric: true })),
   [found, listKind, statusOf])
+  const elsewhere = useMemo(() => cityFound.filter(p => p.district !== district.id && passes(p) && (!listKind || p.kind === listKind)), [cityFound, district, passes, listKind])
   const byArea = useMemo(() => {
     const g: Record<string, Place[]> = {}
     for (const p of listed) (g[p.area] ??= []).push(p)
@@ -211,10 +223,21 @@ export default function App() {
   }
   async function choose(id: string) {
     const next = DISTRICTS.find(x => x.id === id)
-    if (!next || next === district || !await leave()) return
+    if (next && next !== district && await leave()) moveTo(next)
+  }
+  function moveTo(next: District) {
     // Всё от прошлого района убираем сразу, чтобы его точки не мелькнули на новой карте
     setDraft(null); setFly(null); setAdding(false); setOsm([]); setMeta(''); setLate(false); setShape(null)
-    setDistrict(next); rememberDistrict(id)
+    setDistrict(next); rememberDistrict(next.id)
+  }
+  /** Объект, найденный поиском: если он в другом районе, сначала открываем этот район */
+  async function openFound(p: CityPlace) {
+    const next = DISTRICTS.find(x => x.id === p.district)
+    if (!next || !await leave()) return
+    if (next !== district) moveTo(next)
+    setQ('')
+    setDraft({ place: st.custom.find(x => x.id === p.id) ?? p, mark: st.marks[p.id] ?? { s: 0, at: 0 }, isNew: false })
+    setFly([p.lat, p.lon])
   }
   function addAt(lat: number, lon: number) {
     if (!shape || shape === 'failed') return
@@ -330,9 +353,17 @@ export default function App() {
         onSelect={open} onAdd={addAt} onHouse={openHouse} flyTo={fly} say={say} />}</Suspense>
 
       <div className="top" ref={topRef}>
-        <div className="card search">
+        <div className="card search" onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget)) setTyping(false) }}>
           <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></svg>
-          <input type="search" placeholder="ЖК, УК, своя точка" value={q} onChange={e => setQ(e.target.value)} aria-label="Поиск" />
+          <input type="search" placeholder="ЖК, УК, своя точка" value={q} aria-label="Поиск по всему городу" enterKeyHint="search"
+            onFocus={() => setTyping(true)} onChange={e => { setQ(e.target.value); setTyping(true) }}
+            onKeyDown={e => {
+              if (e.key === 'Escape') setTyping(false)
+              if (e.key !== 'Enter' || e.nativeEvent.isComposing) return
+              if (view === 'map' && typing && cityFound.length) { setTyping(false); openFound(cityFound[0]) }
+              e.currentTarget.blur() // на телефоне убирает клавиатуру
+            }} />
+          <Presence>{view === 'map' && typing && text && <SearchResults found={cityFound} city={city} statusOf={statusOf} onPick={p => { setTyping(false); (document.activeElement as HTMLElement | null)?.blur(); openFound(p) }} />}</Presence>
           <button className="icon" aria-label={asked ? `Меню, запросов на доступ: ${asked}` : 'Меню'} aria-expanded={menu} onClick={() => setMenu(!menu)}>
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" /></svg>
             {asked > 0 && <em className="badge">{asked}</em>}
@@ -362,7 +393,7 @@ export default function App() {
       <Presence>{view === 'list' && (
         <section className="list">
           <div className="list-in">
-            {!listed.length && <p className="empty">{all.length ? 'Ничего не найдено' : meta ? 'В этом районе пока нет объектов' : 'Объекты ещё не загружены'}</p>}
+            {!listed.length && !elsewhere.length && <p className="empty">{text && !city ? 'Ищу по всему городу…' : all.length ? 'Ничего не найдено' : meta ? 'В этом районе пока нет объектов' : 'Объекты ещё не загружены'}</p>}
             {(nearest ? [['Сначала ближайшие', nearest.map(x => x.p)] as const] : byArea).map(([area, ps]) => (
               <div key={area}>
                 <h2>{area}<span>{ps.length}</span></h2>
@@ -383,6 +414,16 @@ export default function App() {
                 })}
               </div>
             ))}
+            {elsewhere.length > 0 && <div>
+              <h2>В других районах<span>{elsewhere.length}</span></h2>
+              {elsewhere.map(p => (
+                <button key={p.id} className="item" onClick={() => openFound(p)}>
+                  <i style={{ background: STATUSES[statusOf(p)].color }} />
+                  <span><b>{p.name}</b><small>{p.kind} · {districtName(p.district)} район · {p.addr || p.area}</small></span>
+                </button>
+              ))}
+            </div>}
+            {text && city === 'failed' && <p className="tip">Другие районы не загрузились. Проверьте интернет и начните поиск заново</p>}
           </div>
         </section>
       )}</Presence>

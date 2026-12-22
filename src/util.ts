@@ -11,3 +11,10 @@ export const fmt = (t: number) => new Date(t).toLocaleString('ru-RU', { day: 'nu
 /** Расстояние в метрах, для пары километров по городу точности хватает */
 export const meters = ([a, b]: [number, number], [c, d]: [number, number]) => Math.hypot((c - a) * 111_320, (d - b) * 111_320 * Math.cos((a * Math.PI) / 180))
 export const fmtMeters = (m: number) => (m < 950 ? `${Math.max(10, Math.round(m / 10) * 10)} м` : `${(m / 1000).toLocaleString('ru-RU', { maximumFractionDigits: m < 9950 ? 1 : 0 })} км`)
+
+const plain = (s: string) => s.toLowerCase().replaceAll('ё', 'е')
+/** Поиск: каждое слово запроса есть где-то в тексте, порядок слов и «ё» не важны */
+export function matches(q: string, ...texts: (string | undefined)[]) {
+  const text = plain(texts.join(' '))
+  return plain(q).split(/\s+/).every(w => text.includes(w))
+}
