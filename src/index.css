@@ -75,8 +75,9 @@ svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; 
 .dock .add.on { background: #E5322D; }
 .hint, .toast { position: absolute; left: 50%; transform: translateX(-50%); z-index: 11; padding: 10px 16px; border-radius: 12px; font-size: 14px; max-width: calc(100% - 24px); text-align: center; }
 .hint { bottom: 84px; background: var(--primary); color: #fff; }
-/* Сообщение сверху: низ экрана закрывает открытая карточка */
+/* Сообщение: на телефоне под фильтрами (низ закрывает карточка), на широком экране в левом нижнем углу, где пусто */
 .toast { background: #111827; color: #fff; top: calc(max(10px, env(safe-area-inset-top)) + 96px); z-index: 30; width: max-content; }
+.is-list .toast { top: calc(max(10px, env(safe-area-inset-top)) + 136px); }
 .toast .link { color: #A9C1FF; margin: -10px -6px -10px 8px; padding: 10px 6px; }
 
 /* Список */
@@ -126,6 +127,7 @@ fieldset:disabled .status button:not([aria-pressed=true]) { opacity: .45; }
 @starting-style { .confirm[open], .confirm[open]::backdrop { opacity: 0; } .confirm[open] { translate: 0 12px; } }
 .ro { font-size: 13px; color: var(--muted); margin: 10px 0 0; }
 @media (min-width: 900px) {
+  .toast, .is-list .toast { top: auto; bottom: 20px; left: 16px; transform: none; max-width: calc(50% - 200px); text-align: left; }
   .sheet-wrap:not(.modal) { left: auto; right: 12px; top: 12px; bottom: auto; width: 400px; }
   .sheet-wrap:not(.modal) .sheet { border-radius: var(--r); max-height: calc(100dvh - 24px); }
   .sheet-wrap.modal { align-items: center; }
