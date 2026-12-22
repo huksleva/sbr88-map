@@ -54,6 +54,8 @@ interface Props {
   onHouse: (h: { id: string; addr: string; lat: number; lon: number }) => void
   flyTo: [number, number] | null
   say: (text: string) => void
+  onLive: () => void // карта создана и уже слушает жесты
+  onReady: () => void // район нарисован
 }
 
 /**
@@ -61,14 +63,14 @@ interface Props {
  * собственные слои из OpenStreetMap (public/data). Тайлы не нужны, камера ограничена районом.
  * Другой район = новая карта: App меняет key.
  */
-export function MapView({ district, shape, places, statusOf, selected, adding, onSelect, onAdd, onHouse, flyTo, say }: Props) {
+export function MapView({ district, shape, places, statusOf, selected, adding, onSelect, onAdd, onHouse, flyTo, say, onLive, onReady }: Props) {
   const box = useRef<HTMLDivElement>(null)
   const map = useRef<Map | null>(null)
   const loc = useRef<ReturnType<typeof locator> | null>(null)
   const [locState, setLocState] = useState<LocateState>('off')
   const [help, setHelp] = useState<'denied' | 'system' | null>(null)
-  const cb = useRef({ onSelect, onAdd, onHouse, adding, say, flyTo })
-  cb.current = { onSelect, onAdd, onHouse, adding, say, flyTo }
+  const cb = useRef({ onSelect, onAdd, onHouse, adding, say, flyTo, onLive, onReady })
+  cb.current = { onSelect, onAdd, onHouse, adding, say, flyTo, onLive, onReady }
 
   useEffect(() => {
     const [[s, w], [n, e]] = boundsOf(shape)
@@ -169,8 +171,11 @@ export function MapView({ district, shape, places, statusOf, selected, adding, o
       houses = true
       load('buildings', 'buildings.json').catch(() => { houses = false })
     }
-    load('zk', 'zk.json').catch(() => {})
-    load('base', 'base.json').catch(() => {})
+    // Картинку-заставку убираем, когда нарисовано всё или карту уже двигают
+    const shown = () => { if (map.current === m) cb.current.onReady() }
+    cb.current.onLive()
+    m.once('movestart', shown)
+    Promise.allSettled([load('zk', 'zk.json'), load('base', 'base.json')]).then(() => { if (map.current === m) { m.once('idle', shown); m.triggerRepaint() } })
     loadHouses()
     m.on('zoom', loadHouses); m.on('moveend', loadHouses)
     m.on('click', (ev: MapMouseEvent) => {

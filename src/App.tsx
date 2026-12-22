@@ -1,26 +1,47 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Session } from '@supabase/supabase-js'
-import { DISTRICTS, HOME, areaOf, firstDistrict, loadShape, preloadLayers, rememberDistrict, type District, type Shape } from './geo'
+import { DISTRICTS, HOME, areaOf, firstDistrict, loadShape, rememberDistrict, type District, type Shape } from './geo'
 import { AccessPanel } from './AccessPanel'
 import { ConfirmHost, confirmBox } from './confirm'
 import { DistrictPicker, Summary } from './Districts'
 import { Photos } from './Photos'
 import { Presence } from './Presence'
+import { Preview } from './Preview'
 import { SearchResults, districtName, useCity, type CityPlace } from './Search'
 import { countByDistrict, daysSince, isBlankHouse, isOverdue } from './stats'
 import { VIEWER, cloud, listPhotos, loadAuthors, removePhoto, googleEnabled, listUsers, loadAccess, loadState, loginError, onSession, removeMark, requestAccess, saveMark, signIn, signInGoogle, signOut, type Access, type State, type User } from './backend'
 import { KINDS, KIND_NAMES, STATUSES, type Kind, type Mark, type Place, type Status } from './types'
 import { errText, fmt, fmtMeters, matches, meters } from './util'
 
-/** Карта тяжёлая: сначала показываем поиск и кнопки, её код грузим после первой отрисовки */
+/** Карта тяжёлая: пока её не трогают, показываем готовую картинку района (Preview) */
 const MapView = lazy(async () => {
-  await new Promise<void>(done => { requestAnimationFrame(() => setTimeout(done)); setTimeout(done, 500) }) // в фоновой вкладке кадров нет
   // Карта рисует подписи шрифтом сайта: пока грузится её код, ждём кириллицу, но не дольше секунды
   const font = Promise.race([document.fonts.load('16px "Golos Text Variable"', 'Дом №1'), new Promise(done => setTimeout(done, 1000))]).catch(() => {})
   try { const [m] = await Promise.all([import('./MapView'), font]); return { default: m.MapView } } catch { return { default: MapFailed } }
 })
 function MapFailed() {
   return <div className="map map-off"><p>Карта не загрузилась. Проверьте интернет</p><button onClick={() => location.reload()}>Обновить страницу</button></div>
+}
+
+/** Запускать ли карту: при первом же действии человека или сама через несколько секунд */
+function useEngine() {
+  const [on, setOn] = useState(false)
+  useEffect(() => {
+    if (on) return
+    const events = ['pointerdown', 'pointermove', 'wheel', 'keydown', 'touchstart'] as const
+    const go = () => setOn(true)
+    const t: number[] = []
+    const loaded = () => t.push(window.setTimeout(warmUp, 1500), window.setTimeout(go, 8000))
+    for (const e of events) addEventListener(e, go, { passive: true, once: true })
+    if (document.readyState === 'complete') loaded(); else addEventListener('load', loaded, { once: true })
+    return () => { t.forEach(clearTimeout); removeEventListener('load', loaded); for (const e of events) removeEventListener(e, go) }
+  }, [on])
+  return on
+}
+/** Скачивает код карты заранее, не выполняя его: к первому касанию он уже на месте */
+function warmUp() {
+  for (const href of (document.querySelector('meta[name=map-code]')?.getAttribute('content') ?? '').split(' ').filter(Boolean))
+    document.head.append(Object.assign(document.createElement('link'), { rel: 'modulepreload', href, fetchPriority: 'low' }))
 }
 
 type Draft = { place: Place; mark: Mark; isNew: boolean }
@@ -31,6 +52,9 @@ const samePlace = (a?: Place, b?: Place) => a?.name === b?.name && a?.addr === b
 export default function App() {
   const [district, setDistrict] = useState(firstDistrict)
   const [shape, setShape] = useState<Shape | 'failed' | null>(null)
+  const engine = useEngine()
+  const [stage, setStage] = useState<'picture' | 'live' | 'ready'>('picture') // картинка, карта под ней готовится, карта готова
+  const [tap, setTap] = useState<[number, number] | null>(null) // куда нажали, пока карта запускалась
   const [osm, setOsm] = useState<Place[]>([])
   const [meta, setMeta] = useState<string>('')
   const [st, setSt] = useState<State>({ marks: {}, custom: [] })
@@ -126,7 +150,6 @@ export default function App() {
   useEffect(() => {
     let live = true
     document.title = `Карта обхода: ${district.n} район Санкт-Петербурга`
-    preloadLayers(district.id)
     loadShape(district.id).then(s => { if (live) setShape(s) }, () => { if (live) setShape('failed') })
     fetch(`${import.meta.env.BASE_URL}data/${district.id}/places.json`)
       .then(r => { if (!r.ok) throw new Error('network ' + r.status); return r.json() as Promise<{ at: string; places: Place[] }> })
@@ -140,7 +163,14 @@ export default function App() {
     reload()
     googleEnabled().then(setGoogle).catch(() => setGoogle(false))
     if (loginError) say('Войти не получилось: ' + errText(new Error(loginError)))
-    const off = onSession(s => { setSession(s); reload() })
+    // Первое событие говорит, кто вошёл: отметки уже загружаются. Заново берём их, только если человек сменился
+    let user: string | null | undefined
+    const off = onSession(s => {
+      const now = s?.user.id ?? null
+      if (user !== undefined && user !== now) reload()
+      user = now
+      setSession(s)
+    })
     const onFocus = () => { if (cloud) reload() }
     addEventListener('focus', onFocus)
     return () => { off(); removeEventListener('focus', onFocus) }
@@ -190,6 +220,17 @@ export default function App() {
   const overdue = useMemo(() => all.filter(p => isOverdue(st.marks[p.id])).length, [all, st.marks])
   const counts = useMemo(() => STATUSES.map((_, i) => all.filter(p => statusOf(p) === i).length), [all, statusOf])
 
+  const onLive = useCallback(() => setStage(s => (s === 'ready' ? s : 'live')), [])
+  const onReady = useCallback(() => setStage('ready'), [])
+  // Карта готова: повторяем на ней нажатие, сделанное по картинке
+  useEffect(() => {
+    if (stage !== 'ready' || !tap) return
+    setTap(null)
+    const el = document.elementsFromPoint(...tap).find(x => x.matches('canvas, .locate, .locate *') && !x.closest('.preview'))
+    const at = { clientX: tap[0], clientY: tap[1], bubbles: true, cancelable: true, view: window, detail: 1 }
+    for (const type of ['mousedown', 'mouseup', 'click']) el?.dispatchEvent(new MouseEvent(type, at))
+  }, [stage, tap])
+
   /** Введённое в открытой карточке ещё не сохранено */
   function dirty() {
     if (!draft || !canEdit) return false
@@ -230,7 +271,7 @@ export default function App() {
   }
   function moveTo(next: District) {
     // Всё от прошлого района убираем сразу, чтобы его точки не мелькнули на новой карте
-    setDraft(null); setFly(null); setAdding(false); setOsm([]); setMeta(''); setLate(false); setShape(null)
+    setDraft(null); setFly(null); setAdding(false); setOsm([]); setMeta(''); setLate(false); setShape(null); setStage('picture'); setTap(null)
     setDistrict(next); rememberDistrict(next.id)
   }
   /** Объект, найденный поиском: если он в другом районе, сначала открываем этот район */
@@ -352,8 +393,12 @@ export default function App() {
 
   return (
     <div className={'app' + (view === 'list' ? ' is-list' : '')}>
-      <Suspense fallback={<div className="map" />}>{shape === 'failed' ? <MapFailed /> : shape && <MapView key={district.id} district={district} shape={shape} places={shown} statusOf={statusOf} selected={d?.place.id ?? null} adding={adding}
-        onSelect={open} onAdd={addAt} onHouse={openHouse} flyTo={fly} say={say} />}</Suspense>
+      <Suspense fallback={null}>{shape === 'failed' ? <MapFailed /> : shape && engine && <MapView key={district.id} district={district} shape={shape} places={shown} statusOf={statusOf} selected={d?.place.id ?? null} adding={adding}
+        onSelect={open} onAdd={addAt} onHouse={openHouse} flyTo={fly} say={say}
+        onLive={onLive} onReady={onReady} />}</Suspense>
+      {shape !== 'failed' && <div onClick={e => setTap([e.clientX, e.clientY])}>
+        <Presence>{stage !== 'ready' && <Preview key={district.id} district={district} places={shown} statusOf={statusOf} live={stage === 'live'} />}</Presence>
+      </div>}
 
       <div className="top" ref={topRef}>
         <div className="card search" onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget)) setTyping(false) }}>

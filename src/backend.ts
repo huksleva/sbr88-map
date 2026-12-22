@@ -1,4 +1,4 @@
-import { createClient, type Session, type SupabaseClient } from '@supabase/supabase-js'
+import type { Session, SupabaseClient } from '@supabase/supabase-js'
 import type { Mark, Place } from './types'
 
 /** Строка таблицы marks в Supabase (см. docs/supabase.sql) */
@@ -11,12 +11,18 @@ const KEY = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined
 /** Почта владельца нужна, только пока в базе не выполнен новый docs/supabase.sql с ролями */
 const OWNER = (import.meta.env.VITE_OWNER_EMAIL as string | undefined)?.toLowerCase()
 
-/** Ошибка входа, с которой вернул Google или ссылка из письма. Читаем до createClient: он чистит адрес */
+/** Ошибка входа, с которой вернул Google или ссылка из письма. Читаем сразу: клиент Supabase чистит адрес */
 export const loginError = new URLSearchParams(location.hash.slice(1)).get('error_description') ?? new URLSearchParams(location.search).get('error_description')
 if (loginError) history.replaceState(null, '', location.pathname)
 
-const sb: SupabaseClient | null = URL_ && KEY ? createClient(URL_, KEY) : null
-export const cloud = Boolean(sb)
+export const cloud = Boolean(URL_ && KEY)
+let client: Promise<SupabaseClient> | null = null
+/** Клиент Supabase, или null, если база не подключена. Библиотека большая: грузим её отдельно, чтобы не задерживать первый экран */
+const db = async (): Promise<SupabaseClient | null> => {
+  if (!URL_ || !KEY) return null
+  client ??= import('@supabase/supabase-js').then(m => m.createClient(URL_, KEY))
+  try { return await client } catch (e) { client = null; throw e } // не загрузилась: в следующий раз пробуем снова
+}
 
 const LK = { marks: 'sbr88-marks', custom: 'sbr88-custom' }
 const readLocal = <T,>(k: string, d: T): T => { try { const s = localStorage.getItem(k); return s ? JSON.parse(s) : d } catch { return d } }
@@ -25,6 +31,7 @@ const writeLocal = (k: string, v: unknown) => { try { localStorage.setItem(k, JS
 /** Все отметки: из Supabase, если он подключён, иначе из этого браузера.
  *  Контакты и заметки лежат в marks_private: база отдаёт их только тем, у кого есть право notes. */
 export async function loadState(): Promise<State> {
+  const sb = await db()
   if (!sb) return { marks: readLocal(LK.marks, {}), custom: readLocal(LK.custom, []) }
   const { data, error } = await sb.from('marks').select('id, s, place, at')
   if (error) throw error
@@ -50,6 +57,7 @@ const limit = () => AbortSignal.timeout(15_000)
 
 /** Сохраняет отметку (и свою точку, если она своя). text = false: контакт и заметка не менялись, не трогаем их */
 export async function saveMark(next: State, id: string, mark: Mark, place?: Place, text = true) {
+  const sb = await db()
   if (!sb) { writeLocal(LK.marks, next.marks); writeLocal(LK.custom, next.custom); return }
   if (text) {
     const priv = await sb.from('marks_private').upsert({ id, note: mark.note || null, contact: mark.contact || null }).abortSignal(limit())
@@ -60,6 +68,7 @@ export async function saveMark(next: State, id: string, mark: Mark, place?: Plac
 }
 
 export async function removeMark(next: State, id: string) {
+  const sb = await db()
   if (!sb) { writeLocal(LK.marks, next.marks); writeLocal(LK.custom, next.custom); return }
   const pub = await sb.from('marks').delete().eq('id', id).select('id').abortSignal(limit())
   if (pub.error) throw pub.error
@@ -82,6 +91,7 @@ const FULL: Access = { admin: false, state: null, marks: true, points: true, not
 
 /** Что можно текущему посетителю. Это только для кнопок: запреты проверяет база */
 export async function loadAccess(): Promise<Access> {
+  const sb = await db()
   if (!sb) return FULL
   const { data: { session } } = await sb.auth.getSession()
   if (!session) return VIEWER
@@ -93,6 +103,7 @@ export async function loadAccess(): Promise<Access> {
 
 /** Кто последним менял отметку. Не редактору или в необновлённой базе: пусто */
 export async function loadAuthors(): Promise<Record<string, string>> {
+  const sb = await db()
   if (!sb) return {}
   const { data, error } = await sb.rpc('mark_authors').abortSignal(limit())
   return error ? {} : Object.fromEntries((data as { id: string; name: string }[]).map(a => [a.id, a.name]))
@@ -101,6 +112,7 @@ export async function loadAuthors(): Promise<Record<string, string>> {
 export interface Photo { path: string; url: string; at: number }
 /** Фото объекта, новые первыми. Ссылки временные: хранилище закрыто от посторонних */
 export async function listPhotos(id: string): Promise<Photo[]> {
+  const sb = await db()
   if (!sb) return []
   const box = sb.storage.from('photos')
   const { data, error } = await box.list(id, { sortBy: { column: 'name', order: 'desc' } })
@@ -112,10 +124,12 @@ export async function listPhotos(id: string): Promise<Photo[]> {
   return urls.data.flatMap((u, i) => (u.signedUrl ? [{ path: paths[i], url: u.signedUrl, at: parseInt(data[i].name) }] : []))
 }
 export async function addPhoto(id: string, blob: Blob) {
+  const sb = await db()
   const { error } = await sb!.storage.from('photos').upload(`${id}/${Date.now()}.jpg`, blob, { contentType: 'image/jpeg' })
   if (error) throw error
 }
 export async function removePhoto(...paths: string[]) {
+  const sb = await db()
   if (!sb || !paths.length) return
   const { data, error } = await sb.storage.from('photos').remove(paths)
   if (error) throw error
@@ -123,6 +137,7 @@ export async function removePhoto(...paths: string[]) {
 }
 
 async function call(fn: string, args?: Record<string, unknown>) {
+  const sb = await db()
   if (!sb) throw new Error('база не подключена')
   const { data, error } = await sb.rpc(fn, args).abortSignal(limit())
   if (error) throw error
@@ -140,22 +155,27 @@ export async function googleEnabled(): Promise<boolean> {
   return r.ok && Boolean((await r.json()).external?.google)
 }
 export async function signInGoogle() {
+  const sb = await db()
   if (!sb) return
   const { error } = await sb.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: location.origin + location.pathname, queryParams: { prompt: 'select_account' } } })
   if (error) throw error
 }
 
 export function onSession(cb: (s: Session | null) => void) {
-  if (!sb) return () => {}
-  sb.auth.getSession().then(({ data }) => cb(data.session))
-  const { data } = sb.auth.onAuthStateChange((_e, s) => cb(s))
-  return () => data.subscription.unsubscribe()
+  let off = () => {}, gone = false
+  db().then(sb => {
+    if (!sb || gone) return
+    const { data } = sb.auth.onAuthStateChange((_e, s) => cb(s))
+    off = () => data.subscription.unsubscribe()
+  }, () => {}) // об этом уже скажет загрузка отметок
+  return () => { gone = true; off() }
 }
 
 /** Вход по ссылке на почту */
 export async function signIn(email: string) {
+  const sb = await db()
   if (!sb) return
   const { error } = await sb.auth.signInWithOtp({ email, options: { emailRedirectTo: location.origin + location.pathname, shouldCreateUser: true } })
   if (error) throw error
 }
-export const signOut = () => sb?.auth.signOut()
+export const signOut = async () => { await (await db())?.auth.signOut() }

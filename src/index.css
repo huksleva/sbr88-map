@@ -15,7 +15,15 @@ button:active:not(:disabled) { scale: .97; }
 svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
 .app { position: relative; height: 100%; overflow: hidden; }
 .map { position: absolute; inset: 0; }
-.map-off { display: grid; place-content: center; justify-items: center; gap: 12px; padding: 24px; text-align: center; }
+/* Картинка района поверх карты, пока та запускается */
+.preview { position: absolute; inset: 0; z-index: 3; background: var(--bg); overflow: hidden; }
+.preview.live { pointer-events: none; }
+.preview > * { position: absolute; }
+.preview > svg { inset: 0; stroke-width: 2; }
+.preview text { fill: #111827; stroke: none; font-size: 12px; text-anchor: middle; }
+.preview small { right: 44px; bottom: 17px; font-size: 11px; line-height: 1; }
+.presence > .preview { animation: none; }
+.map-off { z-index: 4; background: var(--bg); display: grid; place-content: center; justify-items: center; gap: 12px; padding: 24px; text-align: center; }
 .card { background: var(--bg); border-radius: var(--r); box-shadow: var(--shadow); }
 
 /* Верх: поиск и статусы */
@@ -207,7 +215,7 @@ a { color: var(--primary); }
 @keyframes slide { from { opacity: 0; translate: 32px; } }
 @keyframes leave { to { opacity: 0; translate: 32px; } }
 @keyframes blink { to { opacity: .15; } }
-@media (max-width: 700px) { .locate { bottom: calc(max(16px, env(safe-area-inset-bottom)) + 112px); } .map .maplibregl-ctrl-bottom-right { bottom: calc(max(16px, env(safe-area-inset-bottom)) + 60px); } }
+@media (max-width: 700px) { .preview small { bottom: calc(max(16px, env(safe-area-inset-bottom)) + 77px); } .locate { bottom: calc(max(16px, env(safe-area-inset-bottom)) + 112px); } .map .maplibregl-ctrl-bottom-right { bottom: calc(max(16px, env(safe-area-inset-bottom)) + 60px); } }
 .steps { margin: 0; padding-left: 22px; display: grid; gap: 8px; }
 .menu h3 { margin: 4px 0 -4px; font-size: 15px; }
 .maplibregl-ctrl-attrib { font-size: 11px; }
