@@ -30,6 +30,12 @@ svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; 
 .chips { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; padding: 0 0 2px; }
 .chips::-webkit-scrollbar { display: none; }
 .chip { flex: none; display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 0 10px; border-radius: 999px; white-space: nowrap; border: 1px solid var(--border); background: rgb(255 255 255 / .94); font-size: 13px; }
+/* Выбор района: видна подпись по ширине текста, поверх неё прозрачный системный список */
+.district { position: relative; gap: 4px; padding-right: 6px; border-color: var(--primary); color: var(--primary); font-weight: 600; }
+.district select { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: pointer; font-size: 16px; }
+.district select option { color: var(--text); }
+.district svg { width: 16px; height: 16px; }
+.district:has(:focus-visible) { outline: 3px solid color-mix(in srgb, var(--primary) 45%, transparent); outline-offset: -1px; }
 .is-list .top { padding-bottom: 6px; background: var(--surface); pointer-events: auto; }
 .is-list :is(.search, .chips) { max-width: 720px; margin-left: max(0px, (100% - 720px) / 2); }
 .chip i { width: 10px; height: 10px; border-radius: 50%; }

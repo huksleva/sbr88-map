@@ -19,8 +19,23 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: npm }
       - run: npm ci
-      - name: Выгрузка данных OpenStreetMap
+      # Выгрузка 18 районов долгая: делаем её раз в неделю и когда поменялся её код, иначе берём готовую
+      - id: week
+        run: echo "w=$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
+      - id: cache
+        uses: actions/cache/restore@v4
+        with:
+          path: public/data
+          key: osm-${{ steps.week.outputs.w }}-${{ hashFiles('scripts/import-osm.mjs', 'scripts/geom.mjs', 'scripts/address.mjs', 'src/data/**') }}
+      - id: osm
+        name: Выгрузка данных OpenStreetMap
+        if: steps.cache.outputs.cache-hit != 'true'
         run: npm run data
+      - if: steps.osm.outputs.fresh == 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: public/data
+          key: ${{ steps.cache.outputs.cache-primary-key }}
       - run: npm run build
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3

@@ -1,9 +1,35 @@
-import mo from './data/mo.json'
+import list from './data/districts.json'
 
-/** Муниципальные округа Приморского района: название и кольца [lon, lat] */
-export const AREAS = mo as { n: string; r: [number, number][][] }[]
+type Ring = [number, number][]
+type Poly = Ring[] // внешнее кольцо и дырки, [lon, lat]
+export interface District { id: string; n: string; gen: string }
+/** Границы района и его муниципальных округов */
+export interface Shape { p: Poly[]; mo: { n: string; p: Poly[] }[] }
 
-function inRing(lon: number, lat: number, r: [number, number][]) {
+export const DISTRICTS: District[] = list
+/** До выбора районов карта была только про Приморский: он открывается первым, к нему относятся и старые свои точки */
+export const HOME = 'primorsky'
+
+const files = import.meta.glob<Shape>('./data/areas/*.json', { import: 'default' })
+export const loadShape = (id: string) => files[`./data/areas/${id}.json`]()
+
+const KEY = 'sbr88-district'
+const known = (id: string | null) => DISTRICTS.find(d => d.id === id)
+/** Район из ссылки (?district=nevsky), иначе прошлый выбор */
+export function firstDistrict(): District {
+  let saved: string | null = null
+  try { saved = localStorage.getItem(KEY) } catch { /* хранилище закрыто */ }
+  return known(new URLSearchParams(location.search).get('district')) ?? known(saved) ?? known(HOME)!
+}
+/** Запоминает выбор в браузере и в адресе, чтобы ссылкой на район можно было поделиться */
+export function rememberDistrict(id: string) {
+  try { localStorage.setItem(KEY, id) } catch { /* хранилище закрыто */ }
+  const u = new URL(location.href)
+  u.searchParams.set('district', id)
+  history.replaceState(null, '', u)
+}
+
+function inRing(lon: number, lat: number, r: Ring) {
   let c = false
   for (let i = 0, j = r.length - 1; i < r.length; j = i++) {
     const [a, b] = r[i], [e, f] = r[j]
@@ -13,16 +39,15 @@ function inRing(lon: number, lat: number, r: [number, number][]) {
 }
 
 /** Название округа, в который попадает точка, или null вне района */
-export function areaOf(lat: number, lon: number): string | null {
-  for (const m of AREAS) for (const r of m.r) if (inRing(lon, lat, r)) return m.n
-  return null
+export function areaOf(shape: Shape, lat: number, lon: number): string | null {
+  return shape.mo.find(m => m.p.some(([o, ...h]) => inRing(lon, lat, o) && !h.some(r => inRing(lon, lat, r))))?.n ?? null
 }
 
 /** Границы района [[south, west], [north, east]] */
-export const BOUNDS: [[number, number], [number, number]] = (() => {
+export function boundsOf(shape: Shape): [[number, number], [number, number]] {
   let s = 90, w = 180, n = -90, e = -180
-  for (const m of AREAS) for (const r of m.r) for (const [x, y] of r) {
+  for (const [o] of shape.p) for (const [x, y] of o) {
     s = Math.min(s, y); n = Math.max(n, y); w = Math.min(w, x); e = Math.max(e, x)
   }
   return [[s, w], [n, e]]
-})()
+}

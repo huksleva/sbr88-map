@@ -12,6 +12,7 @@ export interface Place {
   addr: string
   area: string // муниципальный округ
   custom?: boolean
+  district?: string // только у своих точек: район, на карте которого точку поставили
 }
 
 /** Отметка пользователя по объекту */

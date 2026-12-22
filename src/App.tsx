@@ -1,6 +1,6 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Session } from '@supabase/supabase-js'
-import { areaOf } from './geo'
+import { DISTRICTS, HOME, areaOf, firstDistrict, loadShape, rememberDistrict, type Shape } from './geo'
 import { AccessPanel } from './AccessPanel'
 import { ConfirmHost, confirmBox } from './confirm'
 import { Presence } from './Presence'
@@ -23,6 +23,8 @@ const sameText = (a?: Mark, b?: Mark) => (a?.note ?? '') === (b?.note ?? '') && 
 const samePlace = (a?: Place, b?: Place) => a?.name === b?.name && a?.addr === b?.addr && a?.kind === b?.kind
 
 export default function App() {
+  const [district, setDistrict] = useState(firstDistrict)
+  const [shape, setShape] = useState<Shape | 'failed' | null>(null)
   const [osm, setOsm] = useState<Place[]>([])
   const [meta, setMeta] = useState<string>('')
   const [st, setSt] = useState<State>({ marks: {}, custom: [] })
@@ -105,10 +107,19 @@ export default function App() {
     return () => { clearInterval(t); removeEventListener('focus', tick) }
   }, [access.admin, refreshUsers])
 
+  // Данные выбранного района. Ответ по району, с которого уже ушли, не нужен
   useEffect(() => {
-    const base = import.meta.env.BASE_URL + 'data/'
-    fetch(base + 'places.json').then(r => (r.ok ? r.json() : [])).then(setOsm).catch(() => {})
-    fetch(base + 'meta.json').then(r => r.json()).then(m => setMeta(new Date(m.at).toLocaleDateString('ru-RU'))).catch(() => {})
+    let live = true
+    document.title = `Карта обхода: ${district.n} район Санкт-Петербурга`
+    loadShape(district.id).then(s => { if (live) setShape(s) }, () => { if (live) setShape('failed') })
+    fetch(`${import.meta.env.BASE_URL}data/${district.id}/places.json`)
+      .then(r => { if (!r.ok) throw new Error('network ' + r.status); return r.json() as Promise<{ at: string; places: Place[] }> })
+      .then(d => { if (live) { setOsm(d.places); setMeta(new Date(d.at).toLocaleDateString('ru-RU')) } })
+      .catch(e => { if (live) say(`${district.n} район не загрузился: ${errText(e)}`) })
+    return () => { live = false }
+  }, [district])
+
+  useEffect(() => {
     reload()
     googleEnabled().then(setGoogle).catch(() => setGoogle(false))
     if (loginError) say('Войти не получилось: ' + errText(new Error(loginError)))
@@ -118,7 +129,7 @@ export default function App() {
     return () => { off(); removeEventListener('focus', onFocus) }
   }, [reload])
 
-  const all = useMemo(() => [...osm, ...st.custom], [osm, st.custom])
+  const all = useMemo(() => [...osm, ...st.custom.filter(p => (p.district ?? HOME) === district.id)], [osm, st.custom, district])
   const statusOf = useCallback((p: Place): Status => st.marks[p.id]?.s ?? 0, [st.marks])
   const found = useMemo(() => {
     const t = q.trim().toLowerCase()
@@ -157,9 +168,17 @@ export default function App() {
     const place = all.find(p => p.id === id)
     if (place) setDraft({ place: { ...place }, mark: st.marks[id] ?? { s: 0, at: 0 }, isNew: false })
   }
+  async function choose(id: string) {
+    const next = DISTRICTS.find(x => x.id === id)
+    if (!next || next === district || !await leave()) return
+    // Всё от прошлого района убираем сразу, чтобы его точки не мелькнули на новой карте
+    setDraft(null); setFly(null); setAdding(false); setOsm([]); setMeta(''); setShape(null)
+    setDistrict(next); rememberDistrict(id)
+  }
   function addAt(lat: number, lon: number) {
+    if (!shape || shape === 'failed') return
     setAdding(false)
-    setDraft({ place: { id: 'c' + Date.now().toString(36), name: '', kind: 'Точка', lat, lon, addr: '', area: areaOf(lat, lon) ?? 'Вне района', custom: true }, mark: { s: 0, at: 0 }, isNew: true })
+    setDraft({ place: { id: 'c' + Date.now().toString(36), name: '', kind: 'Точка', lat, lon, addr: '', area: areaOf(shape, lat, lon) ?? 'Вне района', custom: true, district: district.id }, mark: { s: 0, at: 0 }, isNew: true })
   }
   /** Показывает правку сразу, отправляет на сервер, при ошибке возвращает как было */
   async function commit(id: string, change: (s: State) => State, send: (next: State) => Promise<void>) {
@@ -264,8 +283,8 @@ export default function App() {
 
   return (
     <div className={'app' + (view === 'list' ? ' is-list' : '')}>
-      <Suspense fallback={<div className="map" />}><MapView places={shown} statusOf={statusOf} selected={d?.place.id ?? null} adding={adding}
-        onSelect={open} onAdd={addAt} flyTo={fly} say={say} /></Suspense>
+      <Suspense fallback={<div className="map" />}>{shape === 'failed' ? <MapFailed /> : shape && <MapView key={district.id} district={district} shape={shape} places={shown} statusOf={statusOf} selected={d?.place.id ?? null} adding={adding}
+        onSelect={open} onAdd={addAt} flyTo={fly} say={say} />}</Suspense>
 
       <div className="top">
         <div className="card search">
@@ -277,6 +296,13 @@ export default function App() {
           </button>
         </div>
         <div className="chips">
+          <label className="chip district">
+            <select aria-label="Район" value={district.id} onChange={e => choose(e.target.value)}>
+              {DISTRICTS.map(x => <option key={x.id} value={x.id}>{x.n}</option>)}
+            </select>
+            <span aria-hidden="true">{district.n}</span>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
+          </label>
           {STATUSES.map((s, i) => (
             <button key={i} className="chip" aria-pressed={statusF.includes(i as Status)} onClick={() => setStatusF(f => toggle(f, i as Status))}>
               <i style={{ background: s.color }} />{s.name}<b>{counts[i]}</b>
@@ -297,7 +323,7 @@ export default function App() {
       <Presence>{view === 'list' && (
         <section className="list">
           <div className="list-in">
-            {!listed.length && <p className="empty">{all.length ? 'Ничего не найдено' : 'Объекты ещё не загружены'}</p>}
+            {!listed.length && <p className="empty">{all.length ? 'Ничего не найдено' : meta ? 'В этом районе пока нет объектов' : 'Объекты ещё не загружены'}</p>}
             {byArea.map(([area, ps]) => (
               <div key={area}>
                 <h2>{area}<span>{ps.length}</span></h2>
@@ -360,7 +386,7 @@ export default function App() {
               <div className="row2"><button onClick={exportJson}>Экспорт</button><button onClick={() => fileRef.current?.click()}>Импорт</button></div>
               <input ref={fileRef} type="file" accept=".json,application/json" hidden onChange={e => { const f = e.target.files?.[0]; if (f) importJson(f); e.target.value = '' }} />
             </>}
-            <p className="foot">Объектов: {all.length}{meta && ` · данные OSM от ${meta}`}</p>
+            <p className="foot">{district.n} район · объектов: {all.length}{meta && ` · данные OSM от ${meta}`}</p>
           </div>
         </div>
       )}</Presence>

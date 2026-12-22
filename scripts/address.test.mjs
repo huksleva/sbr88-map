@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { addressIndex, short } from './address.mjs'
+import { addressIndex, isUk, short } from './address.mjs'
 
 // Квадратный дом ~55×55 м с центром в точке
 const box = (lon, lat, tags) => {
@@ -32,3 +32,7 @@ test('здание-отношение с внутренним двором', () 
   assert.equal(addressIndex([rel])(30.2001, 60), 'Яхтенная ул., 24 к1')
 })
 test('сокращение названий', () => assert.equal(short('Богатырский проспект'), 'Богатырский пр.'))
+test('УК узнаётся по целому слову', () => {
+  for (const n of ['УК Мир, участок 1', 'ТСж Дом с каминами', 'ЖилКомСервис 2', 'Центральная Управляющая Компания', 'Домоуправление ООО "ЖКС №3"']) assert.ok(isUk(n), n)
+  for (const n of ['Северное проектно-конструкторское бюро', 'ООО "Наука"', 'Деньги в руки', 'ГУП ВУКП', 'Управление заказчика']) assert.ok(!isUk(n), n)
+})

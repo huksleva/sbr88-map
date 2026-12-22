@@ -8,7 +8,7 @@ import { pathToFileURL } from 'node:url'
 
 const CHROME = process.env.CHROME ?? (process.platform === 'win32' ? 'C:/Program Files/Google/Chrome/Application/chrome.exe' : 'google-chrome')
 const json = f => JSON.parse(readFileSync(f, 'utf8'))
-const base = json('public/data/base.json').features, zk = json('public/data/zk.json').features, places = json('public/data/places.json'), areas = json('src/data/mo.json')
+const base = json('public/data/primorsky/base.json').features, zk = json('public/data/primorsky/zk.json').features, places = json('public/data/primorsky/places.json').places, areas = json('src/data/areas/primorsky.json').mo
 const icon = readFileSync('public/favicon.svg', 'utf8')
 const font = pathToFileURL(resolve('node_modules/@fontsource-variable/golos-text/files')).href
 
@@ -19,7 +19,7 @@ const line = (c, end = '') => 'M' + c.map(pt).join('L') + end
 const poly = g => (g.type === 'Polygon' ? [g.coordinates] : g.coordinates).flat().map(r => line(r, 'Z')).join('')
 const of = (k, c) => base.filter(f => f.properties.k === k && (!c || f.properties.c === c))
 const roads = c => of('road', c).flatMap(f => f.geometry.type === 'LineString' ? [f.geometry.coordinates] : f.geometry.coordinates).map(r => line(r)).join('')
-const land = areas.flatMap(a => a.r).map(r => line(r, 'Z')).join('')
+const land = areas.flatMap(a => a.p.flat()).map(r => line(r, 'Z')).join('')
 const fill = k => of(k).filter(f => f.geometry.type.endsWith('Polygon')).map(f => poly(f.geometry)).join('')
 
 const map = `<svg class="map" width="${W}" height="${H}" fill="none" stroke-linecap="round" stroke-linejoin="round">
@@ -36,7 +36,7 @@ main{position:absolute;left:64px;top:0;height:100%;width:500px;display:flex;flex
 main svg{width:92px;height:92px;margin-left:-13px}h1{font-size:68px;line-height:1.04;font-weight:800;letter-spacing:-.02em;margin:22px 0 18px}
 p{font-size:31px;line-height:1.3;color:#4B5563}ul{list-style:none;padding:0;margin-top:34px;display:grid;grid-template-columns:auto auto;justify-content:start;gap:12px 36px;font-size:26px;font-weight:500}
 li{display:flex;align-items:center;gap:12px}i{width:18px;height:18px;border-radius:50%}`
-const og = `<!doctype html><meta charset="utf-8"><style>${css}</style>${map}<div class="fade"></div><main>${icon}<h1>Карта обхода</h1><p>ЖК и управляющие компании Приморского района <span style="white-space:nowrap">Санкт-Петербурга</span></p>
+const og = `<!doctype html><meta charset="utf-8"><style>${css}</style>${map}<div class="fade"></div><main>${icon}<h1>Карта обхода</h1><p>ЖК и управляющие компании <span style="white-space:nowrap">Санкт-Петербурга</span> по районам</p>
 <ul>${[['#9aa3ad', 'Не были'], ['#f5b700', 'Написали'], ['#e5322d', 'Отказ'], ['#1f9d55', 'Расклеено']].map(([c, t]) => `<li><i style="background:${c}"></i>${t}</li>`).join('')}</ul></main>`
 const touch = `<!doctype html><style>*{margin:0}body{width:180px;height:180px;background:#fff;display:grid;place-items:center;overflow:hidden}svg{width:140px;height:140px}</style>${icon}`
 

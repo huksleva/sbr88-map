@@ -4,7 +4,7 @@ import * as maplibregl from 'maplibre-gl'
 import type { GeoJSONSource, Map, MapMouseEvent } from 'maplibre-gl'
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url'
 import 'maplibre-gl/dist/maplibre-gl.css'
-import { AREAS, BOUNDS } from './geo'
+import { boundsOf, type District, type Shape } from './geo'
 import { LocateHelp } from './LocateHelp'
 import { locator, type LocateFail, type LocateState } from './locate'
 import { Presence } from './Presence'
@@ -20,15 +20,30 @@ const C = {
 const DATA = import.meta.env.BASE_URL + 'data/'
 const empty = { type: 'FeatureCollection', features: [] } as GeoJSON.FeatureCollection
 
-const AREAS_GJ: GeoJSON.FeatureCollection = {
+const areasOf = (shape: Shape): GeoJSON.FeatureCollection => ({
   type: 'FeatureCollection',
-  features: AREAS.map(a => ({
-    type: 'Feature', properties: { n: a.n },
-    geometry: { type: 'MultiPolygon', coordinates: a.r.map(r => [r]) },
-  })),
-}
+  features: shape.mo.map(a => ({ type: 'Feature', properties: { n: a.n }, geometry: { type: 'MultiPolygon', coordinates: a.p } })),
+})
+/** Подпись округа ставим одну, на самом большом его куске: у Кронштадта их пятнадцать, с фортами */
+const namesOf = (shape: Shape): GeoJSON.FeatureCollection => ({
+  type: 'FeatureCollection',
+  features: shape.mo.map(a => {
+    const size = ([o]: typeof a.p[number]) => Math.abs(o.reduce((s, [x, y], i) => { const [p, q] = o[(i + 1) % o.length]; return s + x * q - p * y }, 0))
+    return { type: 'Feature', properties: { n: a.n }, geometry: { type: 'Polygon', coordinates: a.p.reduce((m, p) => (size(p) > size(m) ? p : m)) } }
+  }),
+})
+/** Всё вокруг района: закрывает белым реки, дороги и дома, которые выходят за границу */
+const outsideOf = (shape: Shape): GeoJSON.FeatureCollection => ({
+  type: 'FeatureCollection',
+  features: [
+    [[[20, 55], [40, 55], [40, 65], [20, 65], [20, 55]], ...shape.p.map(p => p[0])],
+    ...shape.p.flatMap(p => p.slice(1).map(hole => [hole])),
+  ].map(coordinates => ({ type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates } })),
+})
 
 interface Props {
+  district: District
+  shape: Shape
   places: Place[]
   statusOf: (p: Place) => Status
   selected: string | null
@@ -40,10 +55,11 @@ interface Props {
 }
 
 /**
- * Карта без подложки города, как в Герцен-навигаторе: белый фон, только Приморский район,
+ * Карта без подложки города, как в Герцен-навигаторе: белый фон, только выбранный район,
  * собственные слои из OpenStreetMap (public/data). Тайлы не нужны, камера ограничена районом.
+ * Другой район = новая карта: App меняет key.
  */
-export function MapView({ places, statusOf, selected, adding, onSelect, onAdd, flyTo, say }: Props) {
+export function MapView({ district, shape, places, statusOf, selected, adding, onSelect, onAdd, flyTo, say }: Props) {
   const box = useRef<HTMLDivElement>(null)
   const map = useRef<Map | null>(null)
   const loc = useRef<ReturnType<typeof locator> | null>(null)
@@ -53,7 +69,8 @@ export function MapView({ places, statusOf, selected, adding, onSelect, onAdd, f
   cb.current = { onSelect, onAdd, adding, say, flyTo }
 
   useEffect(() => {
-    const [[s, w], [n, e]] = BOUNDS
+    const [[s, w], [n, e]] = boundsOf(shape)
+    const areas = areasOf(shape)
     const m = new maplibregl.Map({
       container: box.current!,
       bounds: [w, s, e, n],
@@ -66,8 +83,9 @@ export function MapView({ places, statusOf, selected, adding, onSelect, onAdd, f
         version: 8,
         glyphs: 'https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf',
         sources: {
-          areas: { type: 'geojson', data: AREAS_GJ },
-          names: { type: 'geojson', data: AREAS_GJ }, // отдельно от заливки: подписи ждут шрифт с чужого сервера, район ждать не должен
+          areas: { type: 'geojson', data: areas },
+          outside: { type: 'geojson', data: outsideOf(shape) },
+          names: { type: 'geojson', data: namesOf(shape) }, // отдельно от заливки: подписи ждут шрифт с чужого сервера, район ждать не должен
           base: { type: 'geojson', data: empty },
           buildings: { type: 'geojson', data: empty },
           places: { type: 'geojson', data: empty, promoteId: 'id', cluster: true, clusterMaxZoom: 11, clusterRadius: 30,
@@ -89,6 +107,7 @@ export function MapView({ places, statusOf, selected, adding, onSelect, onAdd, f
           { id: 'zk-line', type: 'line', source: 'zk',
             paint: { 'line-color': ['match', ['coalesce', ['feature-state', 's'], 0], 1, STATUSES[1].color, 2, STATUSES[2].color, 3, STATUSES[3].color, C.accent], 'line-width': ['interpolate', ['linear'], ['zoom'], 10, 0.8, 16, 2], 'line-opacity': 0.7 } },
           { id: 'buildings', type: 'fill', source: 'buildings', minzoom: 12, paint: { 'fill-color': C.building, 'fill-outline-color': C.bOutline } },
+          { id: 'outside', type: 'fill', source: 'outside', paint: { 'fill-color': '#FFFFFF' } },
           { id: 'house-label', type: 'symbol', source: 'buildings', minzoom: 16, filter: ['has', 'n'],
             layout: { 'text-field': ['get', 'n'], 'text-font': ['Noto Sans Regular'], 'text-size': 11 },
             paint: { 'text-color': C.label, 'text-halo-color': '#fff', 'text-halo-width': 1 } },
@@ -133,10 +152,10 @@ export function MapView({ places, statusOf, selected, adding, onSelect, onAdd, f
       else cb.current.say({
         dismissed: 'Доступ не выдан. Нажмите кнопку ещё раз и выберите «Разрешить»',
         signal: 'Не удалось определить местоположение, попробуйте ещё раз',
-        far: 'Вы далеко от Приморского района',
+        far: `Вы далеко от ${district.gen} района`,
       }[f])
     })
-    const load = (src: string, file: string) => fetch(DATA + file).then(r => { if (!r.ok) throw new Error(file); return r.json() }).then(d => { if (map.current === m) (m.getSource(src) as GeoJSONSource | undefined)?.setData(d) })
+    const load = (src: string, file: string) => fetch(`${DATA}${district.id}/${file}`).then(r => { if (!r.ok) throw new Error(file); return r.json() }).then(d => { if (map.current === m) (m.getSource(src) as GeoJSONSource | undefined)?.setData(d) })
     // Дома видны только вблизи (слой с 12), поэтому и грузим их, когда карту приблизили. Не вышло: повторим при следующем движении
     let houses = false
     const loadHouses = () => {
@@ -166,7 +185,7 @@ export function MapView({ places, statusOf, selected, adding, onSelect, onAdd, f
     })
     for (const l of ['place', 'cluster']) { m.on('mouseenter', l, () => (m.getCanvas().style.cursor = 'pointer')); m.on('mouseleave', l, () => (m.getCanvas().style.cursor = '')) }
     return () => { loc.current?.stop(); m.remove(); map.current = null }
-  }, [])
+  }, [district, shape])
 
   // Точки и их статусы
   useEffect(() => {
