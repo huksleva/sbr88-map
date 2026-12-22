@@ -1,4 +1,5 @@
 import list from './data/districts.json'
+import { replaceUrl } from './layer'
 
 type Ring = [number, number][]
 type Poly = Ring[] // внешнее кольцо и дырки, [lon, lat]
@@ -33,7 +34,7 @@ export function rememberDistrict(id: string) {
   try { localStorage.setItem(KEY, id) } catch { /* хранилище закрыто */ }
   const u = new URL(location.href)
   u.searchParams.set('district', id)
-  history.replaceState(null, '', u)
+  replaceUrl(u)
 }
 
 function inRing(lon: number, lat: number, r: Ring) {

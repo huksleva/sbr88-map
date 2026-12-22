@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { emailIn, letterFor, mailto, rawMessage, withEmail } from '../src/letter.ts'
+import { emailIn, letterFor, mailto, rawMessage, withEmail, writtenBefore } from '../src/letter.ts'
 
 const P = { id: 'w1', name: 'Юнтолово', kind: 'ЖК', lat: 60, lon: 30, addr: 'Яхтенная ул., 24', area: '' }
 const parse = raw => {
@@ -27,6 +27,28 @@ test('письмо называет место, почта из контакта
   assert.equal(letterFor({ ...P, email: 'osm@b.ru' }, '', '').to, 'osm@b.ru')
   assert.match(letterFor({ ...P, name: 'ЖК «Мир»', addr: 'рядом с Яхтенная ул., 24' }, '', '').body, /в парадных: ЖК «Мир»\./)
   assert.match(letterFor({ ...P, kind: 'УК' }, '', '').body, /которыми вы управляете\./)
+})
+test('посёлок не называют ЖК и не пишут про парадные', () => {
+  for (const name of ['СНТ «Энергия»', 'Коттеджный посёлок «Терра»', 'КП "Гамболово"', 'садоводство «Цветмет»', 'Колпинская ферма']) {
+    const { body } = letterFor({ ...P, name, addr: '' }, '', '')
+    assert.ok(body.includes(`информационных стендах: ${name}.`), body)
+    assert.ok(!/ЖК|парадн/.test(body), body)
+  }
+  assert.match(letterFor({ ...P, name: 'Клубный дом «Тепло»', addr: '' }, '', '').body, /в парадных: Клубный дом «Тепло»\./)
+})
+test('у администрации не просят про дома, которыми она не управляет', () => {
+  const p = { ...P, name: 'Скороход', email: 'ma@b.ru', by: 'Местная администрация, Петергоф' }
+  assert.match(letterFor(p, '', '').body, /в вашем округе, ближайших к месту: Скороход\.[^]*к кому обратиться/)
+  assert.match(letterFor({ ...p, kind: 'УК' }, '', '').body, /в вашем округе\./)
+  assert.match(letterFor(p, 'своя@нет, uk@b.ru', '').body, /в парадных: ЖК «Скороход»/) // нашли почту самой УК
+})
+test('повторное письмо: та же почта у другого объекта со статусом', () => {
+  const at = (id, x = {}) => ({ ...P, id, ...x })
+  const places = [at('a', { email: 'UK@b.ru' }), at('b', { email: 'uk@b.ru' }), at('c', { email: 'uk@b.ru' }), at('d', { email: 'uk@b.ru' }), at('e')]
+  const marks = { a: { s: 1, at: 5 }, b: { s: 0, at: 9 }, c: { s: 2, at: 7 }, d: { s: 1, at: 8, contact: 'other@b.ru' }, e: { s: 1, at: 9, contact: 'Иван uk@b.ru' } }
+  assert.deepEqual(writtenBefore(' uk@b.ru', 'x', places, marks).map(x => x.place.id), ['e', 'c', 'a'])
+  assert.deepEqual(writtenBefore('uk@b.ru', 'a', places, marks).map(x => x.place.id), ['e', 'c'])
+  assert.deepEqual(writtenBefore('', 'x', places, marks), [])
 })
 test('кириллица, перенос строк и адрес ответа доходят целыми', () => {
   const subject = 'Размещение плаката детской секции плавания 🏊 в парадных вашего дома', body = 'Здравствуйте!\n\nЁлка '.repeat(20)

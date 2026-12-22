@@ -5,7 +5,8 @@ import { AccessPanel } from './AccessPanel'
 import { ConfirmHost, confirmBox } from './confirm'
 import { DistrictPicker, Summary } from './Districts'
 import { LetterForm } from './LetterForm'
-import { letterFor, withEmail, type Letter } from './letter'
+import { useLayer } from './layer'
+import { letterFor, withEmail, writtenBefore, type Letter } from './letter'
 import { Photos } from './Photos'
 import { Presence } from './Presence'
 import { Preview } from './Preview'
@@ -195,7 +196,7 @@ export default function App() {
   const passes = useCallback((p: Place) => (!late || isOverdue(st.marks[p.id])) && (!statusF.length || statusF.includes(statusOf(p))), [late, statusF, st.marks, statusOf])
   const found = useMemo(() => all.filter(p => passes(p) && fits(p)), [all, passes, fits])
   // Поиск по всему городу: сначала открытый район, внутри него и дальше сначала совпадения в названии
-  const city = useCity(!!text)
+  const city = useCity(!!text || !!letter)
   const cityFound = useMemo((): CityPlace[] => {
     if (!text) return []
     const own = st.custom.filter(p => (p.district ?? HOME) !== district.id && !isBlankHouse(p, st.marks[p.id])).map(p => ({ ...p, district: p.district ?? HOME }))
@@ -283,6 +284,10 @@ export default function App() {
     if (!next || !await leave()) return
     if (next !== district) moveTo(next)
     setQ('')
+    // Фильтры, под которые он не подходит, снимаем: иначе карточка есть, а точки на карте нет
+    if (statusF.length && !statusF.includes(statusOf(p))) setStatusF([])
+    if (late && !isOverdue(st.marks[p.id])) setLate(false)
+    if (!kindF.includes(p.kind)) setKindF([...kindF, p.kind])
     setDraft({ place: st.custom.find(x => x.id === p.id) ?? p, mark: st.marks[p.id] ?? { s: 0, at: 0 }, isNew: false })
     setFly([p.lat, p.lon])
   }
@@ -311,10 +316,10 @@ export default function App() {
       setPending(p => p.filter(x => x !== id))
     }
   }
-  function store(d: Draft, s: Status) {
+  function store(d: Draft, s: Status, at = Date.now()) {
     const id = d.place.id
     const place = { ...d.place, name: d.place.name.trim() || 'Без названия' }
-    const mark: Mark = { ...d.mark, s, at: Date.now() }
+    const mark: Mark = { ...d.mark, s, at }
     const text = !sameText(mark, stRef.current.marks[id])
     const keep = place.custom || place.kind === 'Дом' // ЖК и УК есть в выгрузке OSM, остальное храним сами
     return commit(id,
@@ -332,8 +337,8 @@ export default function App() {
       setToast(null)
       const place = d.place.custom ? stRef.current.custom.find(x => x.id === id) : d.place
       if (!place) return // точку уже удалили
-      if (!await store({ place, mark: stRef.current.marks[id] ?? { s: 0, at: 0 }, isNew: false }, d.mark.s)) return
-      set(d.mark.s, Date.now())
+      if (!await store({ place, mark: stRef.current.marks[id] ?? { s: 0, at: 0 }, isNew: false }, d.mark.s, d.mark.at)) return // прежняя дата: от неё считается «Пора напомнить»
+      set(d.mark.s, d.mark.at)
       say(`Вернули: ${STATUSES[d.mark.s].name}`)
     })
     else set(d.mark.s, d.mark.at)
@@ -400,6 +405,14 @@ export default function App() {
   const login = (send: () => Promise<void>, ok = '') => send().then(() => { if (ok) say(ok) }, e => say('Войти не получилось: ' + errText(e)))
   const role = access.admin ? 'Администратор' : canEdit ? 'Редактор' : 'Зритель'
 
+  useLayer(menu, () => setMenu(false))
+  useLayer(summary, () => setSummary(false))
+  useLayer(panel && access.admin, () => setPanel(false))
+  useLayer(adding, () => setAdding(false))
+  useLayer(!!draft, close)
+  // Кому с этой почтой уже писали: смотрим по всему городу
+  const before = letter && (Array.isArray(city) ? (to: string) => writtenBefore(to, letter.place.id, [...city, ...st.custom], st.marks) : city)
+
   const d = draft
   const setPlace = (p: Partial<Place>) => d && setDraft({ ...d, place: { ...d.place, ...p } })
   const busy = !!d && pending.includes(d.place.id)
@@ -420,7 +433,7 @@ export default function App() {
           <input type="search" placeholder="ЖК, УК, своя точка" value={q} aria-label="Поиск по всему городу" enterKeyHint="search"
             onFocus={() => setTyping(true)} onChange={e => { setQ(e.target.value); setTyping(true) }}
             onKeyDown={e => {
-              if (e.key === 'Escape') setTyping(false)
+              if (e.key === 'Escape') { if (typing && text) e.stopPropagation(); setTyping(false) } // закрывает только подсказки
               if (e.key !== 'Enter' || e.nativeEvent.isComposing) return
               if (view === 'map' && typing && cityFound.length) { setTyping(false); openFound(cityFound[0]) }
               e.currentTarget.blur() // на телефоне убирает клавиатуру
@@ -586,7 +599,7 @@ export default function App() {
         </div>
       )}</Presence>
       {letter && session?.user.email && <LetterForm key={letter.place.id} name={letter.place.name} first={letter.first} email={session.user.email}
-        google={!!session.user.app_metadata.providers?.includes('google')} onSent={l => sent(letter.place, l)} onClose={() => setLetter(null)} say={say} />}
+        google={!!session.user.app_metadata.providers?.includes('google')} before={before} onSent={l => sent(letter.place, l)} onClose={() => setLetter(null)} say={say} />}
       <ConfirmHost />
     </div>
   )

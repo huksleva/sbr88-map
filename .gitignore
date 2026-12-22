@@ -26,3 +26,4 @@ dist-ssr
 # Данные OSM собираются при сборке (npm run data)
 public/data/
 .env.local
+.osm-done.json

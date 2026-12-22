@@ -3,7 +3,7 @@ on:
   push:
     branches: [main]
   schedule:
-    - cron: '17 3 * * 1' # каждый понедельник обновляем данные OSM
+    - cron: '17 3 * * 1,4' # в понедельник обновляем данные OSM, в четверг добираем районы, которые не ответили
   workflow_dispatch:
 permissions:
   contents: read
@@ -19,22 +19,29 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: npm }
       - run: npm ci
-      # Выгрузка 18 районов долгая: делаем её раз в неделю и когда поменялся её код, иначе берём готовую
+      # Выгрузка 18 районов долгая: делаем её раз в неделю и когда поменялся её код, иначе берём готовую.
+      # Районы, которые не ответили, остаются с прошлыми данными: из-за них обычная публикация не ждёт
       - id: week
         run: echo "w=$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
       - id: cache
         uses: actions/cache/restore@v4
         with:
-          path: public/data
-          key: osm-${{ steps.week.outputs.w }}-${{ hashFiles('scripts/import-osm.mjs', 'scripts/geom.mjs', 'scripts/address.mjs', 'src/data/**') }}
+          path: |
+            public/data
+            .osm-done.json
+          key: osm-${{ steps.week.outputs.w }}-${{ hashFiles('scripts/import-osm.mjs', 'scripts/geom.mjs', 'scripts/address.mjs', 'src/data/**') }}-${{ github.run_id }}
+          restore-keys: osm-${{ steps.week.outputs.w }}-${{ hashFiles('scripts/import-osm.mjs', 'scripts/geom.mjs', 'scripts/address.mjs', 'src/data/**') }}-
       - id: osm
         name: Выгрузка данных OpenStreetMap
-        if: steps.cache.outputs.cache-hit != 'true'
+        if: steps.cache.outputs.cache-matched-key == '' || github.event_name != 'push'
         run: npm run data
-      - if: steps.osm.outputs.fresh == 'true'
+        env: { OSM_DONE: .osm-done.json }
+      - if: steps.osm.outcome == 'success'
         uses: actions/cache/save@v4
         with:
-          path: public/data
+          path: |
+            public/data
+            .osm-done.json
           key: ${{ steps.cache.outputs.cache-primary-key }}
       - run: npm run build
       - uses: actions/configure-pages@v5

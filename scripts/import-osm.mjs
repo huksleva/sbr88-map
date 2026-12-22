@@ -1,7 +1,7 @@
 // Выгружает из OpenStreetMap всё, что рисует карта: ЖК, УК, здания, дороги, воду и зелень
 // каждого района. Результат: public/data/<район>/*.json. Сайт не ходит в Overpass сам.
 // Запускается при сборке в GitHub Actions. Только некоторые районы: npm run data -- nevsky primorsky
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { addrOf, addressIndex, contactsOf, isUk } from './address.mjs'
 import { boxOf, clipRing, inPoly, polygons, rd } from './geom.mjs'
 import { overpass } from './overpass.mjs'
@@ -97,15 +97,16 @@ async function previous(id) {
   })))
 }
 
-let fresh = true
-const queue = [...districts], failed = []
+// В Actions помним, какие районы на этой неделе уже выгружены: повторный запуск берёт только остальные
+const DONE = process.env.OSM_DONE
+const done = new Set(DONE && existsSync(DONE) ? JSON.parse(readFileSync(DONE)) : [])
+const queue = districts.filter(d => !done.has(d.id)), failed = []
 async function worker(server) {
   for (let d; (d = queue.shift());) {
     const t = Date.now()
     try {
-      const data = await load(d, server).catch(err => {
+      const data = await load(d, server).then(x => { done.add(d.id); return x }, err => {
         console.warn(`::warning::${d.n}: OpenStreetMap не ответил (${err}), беру прошлые данные с сайта`)
-        fresh = false
         return previous(d.id)
       })
       mkdirSync(new URL(d.id + '/', OUT), { recursive: true })
@@ -121,5 +122,4 @@ if (failed.length) { console.error('Нет данных: ' + failed.join(', '));
 const index = Object.fromEntries(json('../src/data/districts.json').map(d => [d.id, new URL(`${d.id}/places.json`, OUT)])
   .filter(([, f]) => existsSync(f)).map(([id, f]) => [id, json(f).places.map(p => p.id)]))
 writeFileSync(new URL('index.json', OUT), JSON.stringify(index))
-// Сборка хранит выгрузку до следующей недели, только если вся она свежая
-if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `fresh=${fresh}\n`)
+if (DONE) writeFileSync(DONE, JSON.stringify([...done]))

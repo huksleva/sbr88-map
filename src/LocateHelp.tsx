@@ -1,3 +1,4 @@
+import { useLayer } from './layer'
 import type { LocateFail } from './locate'
 
 const ua = navigator.userAgent
@@ -19,6 +20,7 @@ const SYSTEM: Record<typeof device, string[]> = {
 
 /** Браузер после запрета сам больше не спрашивает: показываем, где его снять. При denied неизвестно, кто запретил, поэтому оба места */
 export function LocateHelp({ why, onRetry, onClose }: { why: Extract<LocateFail, 'denied' | 'system'>; onRetry: () => void; onClose: () => void }) {
+  useLayer(true, onClose)
   return (
     <div className="sheet-wrap modal" onClick={e => e.target === e.currentTarget && onClose()}>
       <div className="sheet card menu" role="dialog" aria-label="Как включить местоположение">
